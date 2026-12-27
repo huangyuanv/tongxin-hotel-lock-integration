@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>R1422 甲乙及旧预览 · 离线核对</title>
+<style>
+body{max-width:62rem;margin:3rem auto;font:16px/1.7 system-ui,sans-serif;color:#123;padding:0 1.5rem}
+h1{font-size:1.45rem}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}dialog{max-width:40rem}button{font:inherit}#fixture{display:none}
+</style>
+<h1>甲乙及旧预览 · 两入口离线核对</h1>
+<p id="testMode">请使用配套命令生成的一次性回环地址。</p>
+<pre aria-live="polite" id="testReport">准备中…</pre>
+<div id="fixture">
+ <div class="demo-banner"></div><div class="preview-pill"></div><div class="date"></div><div class="hotel-switch"></div>
+ <button class="profile"></button><div class="brand"></div><nav id="platform-nav"></nav><p id="breadcrumb"></p>
+ <div id="assist-fab"></div><div id="assist-drawer"></div><main></main>
+</div>
+<dialog id="preview-dialog"><div class="tiny-label">仅合成数据</div><h2 id="dialog-title"></h2>
+<button id="dialog-close">关闭</button><div id="dialog-body"></div>
+<button id="dialog-cancel">取消</button><button id="dialog-confirm">确认</button></dialog>
+<script>
+const linkedCases=null
+const localRequest=linkedCases&&location.hostname==='127.0.0.1'?window.fetch.bind(window):null
+if(linkedCases){
+ Date.now=()=>1800000000000
+ document.getElementById('testMode').textContent='仅限离线核对。checkin 为入住，room 为房态。甲（A）只核对显示，乙（B）只改变硬件观察期限。其他组分别核对旧预览被拒。'
+}
+window.当前卡务厂商='tongxin'
+window.fetch=async()=>{throw Error('No external requests')}
+window.addEventListener('error',e=>{document.getElementById('testReport').textContent='ERROR '+e.message;window.__pageCheck={error:e.message,at:e.lineno}})
+</script>
+<script src="./client.js"></script>
+<script>
+;(async function(){
+ const report=document.getElementById('testReport'),output=[],fail=[]
+ const ensure=(ok,text)=>{if(!ok)throw Error(text)}
+ const tick=()=>new Promise(r=>setTimeout(r,0))
+ const settle=async()=>{for(let i=0;i<1200;i++){await tick();if(!busy&&!发卡?.同欣结算?.snapshot()?.pending)return}throw Error('界面未解除等待')}
+ const click=id=>{const el=$(id);ensure(el&&!el.disabled,'不可点击 '+id);el.click()}
+ const say=s=>{output.push(s);report.textContent=output.join('\n')}
+ const relay=async packet=>{
+  const result=await localRequest('./action',{method:'POST',headers:{'content-type':'application/json'},
+   body:JSON.stringify(packet),redirect:'error',credentials:'omit'})
+  ensure(result.ok,'本机测试应答失败')
+  return result.json()
+ }
+ for(const entry of ['checkin','room'])for(const mode of linkedCases){
+  const scenario=mode.slice('window-'.length)
+  const seen=[],cardRoutes=()=>seen.filter(x=>!['transition','rooms'].includes(x))
+  const iso=(d)=>new Date(Date.now()+d).toISOString().slice(0,16)+':00.000Z'
+  const start=iso(-3600000),end=iso(3600000)
+  const asLocal=t=>new Date(Date.parse(t)+28800000).toISOString().slice(0,16)
+  const tag=entry+'/'+mode
+  try{
+   if($('preview-dialog').open)$('preview-dialog').close()
+   auth={hotelId:53,token:'test-only'};busy=false;发卡=null;roomReviewPending.clear()
+   const initial=await relay({tag,path:'/api/hotels/53/frontdesk/rooms'})
+   ensure(initial.status===200&&initial.body.items.length===1,'初始房态')
+   rows=initial.body.items
+   const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}})
+   window.fetch=async(path,options)=>{
+    ensure(path.startsWith('/api/hotels/53/'),'意外路径')
+    const key=path.split('/').at(-1),body=options.body&&JSON.parse(options.body)
+    // Room board refresh also fetches the read-only review list, outside this operation.
+    if(key==='reviews'&&options.method==='GET')return reply({items:[]})
+    seen.push(key)
+    await tick()
+    const r=await relay({tag,path,body})
+    return reply(r.body,r.status)
+   }
+   renderRooms()
+   document.querySelector(entry==='room'?'[data-db-issue]':'[data-db-checkin]').click()
+   if(entry==='checkin'){
+    $('db-guest').value='合成';$('db-arrival').value=asLocal(start);$('db-departure').value=asLocal(end)
+    click('dialog-confirm');await settle()
+    ensure(seen.join()==='transition,rooms','入住后必须重新读取房态')
+   }
+   const panel=()=>$('db-issue-card-body')?.textContent||''
+   const button=$('db-issue-prepare')
+   ensure(button&&!button.disabled,'准备入口缺失 '+$('dialog-body').textContent.slice(0,55))
+   button.click();button.click();await settle()
+   ensure(cardRoutes().join()==='evidence-preview','重复准备')
+   const isB=scenario==='B'||scenario==='B-relogin'
+   const confirm=$('db-evidence-confirm'),check=$('db-evidence-consent')
+   ensure(!$('db-issue-explicit-read')&&!$('db-issue-confirm'),'不应出现读写')
+   ensure(发卡.房锁证据.executionEnabled===!isB,'应用就绪状态不符')
+   let result
+   if(isB){
+    ensure(!confirm&&!check&&panel().includes('当前仅可预览'),'过期硬件不应能确认')
+    const disabledConfirm=[...$('db-issue-card-body').querySelectorAll('button')].find(x=>x.textContent==='确认房锁与单房策略')
+    ensure(disabledConfirm?.disabled,'应显示不可确认')
+    disabledConfirm.click(); await settle()
+    ensure(cardRoutes().join()==='evidence-preview','不可新增请求')
+    result='仅可预览，确认禁用'
+   }else{
+    ensure(confirm&&check&&confirm.disabled&&!check.checked&&panel().includes('须由本人另行核对并确认'),'尚未勾选时必须禁用')
+    click('db-evidence-consent')
+    ensure(!confirm.disabled,'完整样本应允许本人另行确认')
+    if(scenario==='A'){
+     ensure(cardRoutes().join()==='evidence-preview','甲只核对显示')
+     result='可另行确认，未执行确认'
+    }else{
+     confirm.click(); await settle()
+     ensure(cardRoutes().join()==='evidence-preview,evidence-confirm','不应读卡或执行')
+     ensure(!$('db-evidence-confirm')&&!$('db-issue-explicit-read')&&!$('db-issue-confirm'),'原操作失效后仍开放入口')
+     ensure(panel().includes('读写入口关闭'),'拒绝后未显示读写关闭')
+     result='原预览确认被拒，读写入口关闭'
+    }
+   }
+   say('OK '+tag+' '+result+' '+seen.join(' > '))
+  }catch(err){fail.push(tag);say('FAIL '+tag+'  '+err.message+'  '+seen.join(' › '))}
+  finally{if(linkedCases)await relay({tag,end:true,failed:fail.includes(tag)})}
+ }
+ if($('preview-dialog').open)$('preview-dialog').close()
+ const first=output.filter(x=>x.startsWith('FAIL'))
+ window.__pageCheck={result:fail.length?'FAILED':'PASS',total:output.length,failed:fail.length,first:first.slice(0,4),output}
+ report.textContent=(fail.length?'未通过 '+fail.length+' / '+output.length:'全部通过 '+output.length+' 组')+'\n\n'+output.join('\n')
+})().catch(err=>{document.getElementById('testReport').textContent=err.message;window.__pageCheck={error:err.message}})
+</script></html>
