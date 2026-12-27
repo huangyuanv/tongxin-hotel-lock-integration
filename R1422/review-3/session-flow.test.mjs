@@ -60,6 +60,7 @@ function syntheticDb(entry, state) {
     async run(_sql, params) {
       if (String(params?.action).startsWith('card.issue_')) {
         state.audit.push(params.action)
+        if (params.action === 'card.issue_started') replaceSource(state, 'audit')
         if (state.mode === 'audit withdrawal' && params.action === 'card.issue_started') {
           state.evidence = undefined
         }
@@ -91,6 +92,32 @@ const beforeOffer = {
   'login expired': s => { s.reportedLogin = { ...s.login, authenticationExpiresAt: now } },
   'hardware expired': s => { s.evidence.expiresAt = now },
   'no upgrade': s => { s.evidence.reservationGate = false }
+}
+
+// Simulate an entire provider reporting a coherent new context for an OLD
+// operation, not just disagreement between two current fields.
+const replacements = ['login', 'issuer', 'lock', 'withdrawn']
+const checkpoints = ['confirmation', 'read', 'submit', 'audit']
+function replaceSource(state, stage) {
+  const [kind, action] = state.mode.split('@')
+  if (action !== stage) return false
+  assert.ok(replacements.includes(kind))
+  if (kind === 'withdrawn') {
+    // A stale positive snapshot must not override the original live guard.
+    state.reportedLogin = { ...state.login }
+    state.login.authenticated = false
+    return true
+  }
+  const next = { ...state.binding }
+  if (kind === 'login') {
+    state.login = syntheticLogin(next.leaseEpoch)
+    next.loginGeneration = state.login.loginGeneration
+  }
+  if (kind === 'issuer') next.localIssuerId++
+  if (kind === 'lock') next.localDeviceId++
+  state.binding = Object.freeze(next)
+  state.evidence = { ...state.evidence, ...next }
+  return true
 }
 
 function createFixture(entry, mode, enableAdapter) {
@@ -220,7 +247,9 @@ async function scenario(entry, mode, useAdapter) {
       headers: { origin, authorization: 'Bearer synthetic_only_fixture', 'content-type': 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(3500)
     })
-    return { status: response.status, body: await response.json() }
+    const data = await response.json()
+    assert.doesNotMatch(JSON.stringify(data), /"(?:originalBinding|loginGeneration|leaseEpoch|assertCurrent)"\s*:/)
+    return { status: response.status, body: data }
   }
   const epoch = () => observer.current(employee).epoch
   const first = epoch()
@@ -283,7 +312,12 @@ async function scenario(entry, mode, useAdapter) {
     if (mode === 'lease lost') observer.invalidate()
     if (mode === 'login replaced') state.login = syntheticLogin(epoch())
     if (mode === 'permission withdrawn') state.revoked = true
+    const beforeConfirm = replaceSource(state, 'confirmation')
     const confirm = await call(card + 'evidence-confirm', evidenceConfirm(p.body))
+    if (beforeConfirm) {
+      assert.equal(confirm.status, 403)
+      return report('confirm-403', '1000000')
+    }
     const stops = { 'lease lost': '1000000', 'login replaced': '1000000',
       'permission withdrawn': '1100000', 'policy withdrawal': '1110000', 'host withdrawal': '1111000' }
     if (Object.hasOwn(stops, mode)) {
@@ -293,17 +327,20 @@ async function scenario(entry, mode, useAdapter) {
     assert.equal(confirm.status, 200)
     const operationId = p.body.operationId
     if (mode === 'before read') state.evidence.hardwareConnectionVerified = false
+    const beforeRead = replaceSource(state, 'read')
     const read = await call(card + 'read-guest-card', { operationId, confirmation: 'READ_CURRENT_GUEST_CARD' })
-    if (mode === 'before read') {
+    if (beforeRead || mode === 'before read') {
       assert.equal(read.status, 403)
       return report('read-403', '1111000')
     }
     assert.equal(read.status, 200)
     if (mode === 'before submit') state.evidence.writeScopeGate = false
+    const beforeSubmit = replaceSource(state, 'submit')
+    const inAudit = mode.endsWith('@audit')
     const result = await call(card + 'confirm', { operationId, confirmReplace: true })
-    if (mode === 'before submit' || mode === 'audit withdrawal') {
+    if (beforeSubmit || inAudit || mode === 'before submit' || mode === 'audit withdrawal') {
       assert.equal(result.status, 403)
-      if (mode === 'audit withdrawal') assert.deepEqual(state.audit, ['card.issue_started', 'card.issue_failed'])
+      if (inAudit || mode === 'audit withdrawal') assert.deepEqual(state.audit, ['card.issue_started', 'card.issue_failed'])
       return report('submit-403', '1111100')
     }
     assert.equal(mode, 'synthetic control')
@@ -320,14 +357,17 @@ async function scenario(entry, mode, useAdapter) {
 }
 
 const originalClock = Date.now
+const failures = []
 let passed = 0
 async function run(entry, mode, adapter) {
   try {
     await scenario(entry, mode, adapter)
     passed++
   } catch (error) {
-    console.error('FAIL', entry, mode)
-    throw error
+    const status = Number.isInteger(error.actual) && Number.isInteger(error.expected)
+      ? 'actual=' + error.actual + ' expected=' + error.expected : 'check assertion'
+    console.error('FAIL', entry, mode, status)
+    failures.push(entry + '/' + mode)
   }
 }
 try {
@@ -342,8 +382,12 @@ try {
     for (const mode of [...Object.keys(beforeOffer), 'original hold', 'lease lost', 'login replaced',
       'permission withdrawn', 'policy withdrawal', 'host withdrawal', 'before read',
       'before submit', 'audit withdrawal', 'synthetic control']) await run(entry, mode, true)
+    for (const stage of checkpoints) {
+      for (const kind of replacements) await run(entry, kind + '@' + stage, true)
+    }
   }
-  assert.equal(passed, 59)
+  assert.deepEqual(failures, [])
+  assert.equal(passed, 91)
   console.log(passed, 'passed. Only loopback HTTP. Real login, vendor, database, device and card write calls: 0.')
 } finally {
   Date.now = originalClock

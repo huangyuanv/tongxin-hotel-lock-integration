@@ -39,7 +39,17 @@ type Binding = Readonly<{
 // writeScopeGate indicates capability to check scope. The actual card must
 // still pass the approved check after the employee's explicit read.
 type Evidence = Readonly<Binding & Gates & { observedAt: number }>
-type Status = Readonly<Gates & { identity: Subject; manufacturerAuthenticated: boolean }>
+type OriginalBinding = Readonly<{ localIssuerId: number; localDeviceId: number }>
+type Pinned = Readonly<{
+  identity: Subject
+  loginGeneration: symbol
+  epoch: number
+  authenticationExpiresAt: number
+  bindingEnd: number
+}>
+type Status = Readonly<Gates & {
+  identity: Subject; manufacturerAuthenticated: boolean; originalBinding: OriginalBinding
+}>
 
 export type ReadinessSources = Readonly<{
   clock: () => number
@@ -59,20 +69,29 @@ const sameEmployee = (a: Employee, b: Employee) =>
 const sameOperation = (a: Subject, b: Subject) =>
   sameEmployee(a, b) && a.roomId === b.roomId && a.operationId === b.operationId
 
-export function createScopedReadiness(sources: ReadinessSources): (subject: Subject) => Status {
+export function createScopedReadiness(sources: ReadinessSources):
+  (subject: Subject, original: OriginalBinding) => Status {
+  // One immutable object owned by the original server-side preparation. The
+  // application retains it for this operation only. Never cache a grant.
+  const pinned = new WeakMap<OriginalBinding, Pinned | null>()
   const { clock, currentEmployeeLease, loginFor, preparedBindingFor, executionEvidenceFor } = sources
 
   // TongxinCardDesk treats an exception as not ready. Do not propagate
   // private error details, device metadata, or references to the provider.
-  return function issueReadinessFor(subject) {
+  return function issueReadinessFor(subject, original) {
     try {
-      return checked(subject)
+      return checked(subject, original)
     } catch {
+      // Withdrawal is final for this preview, including a provider error.
+      if (original && typeof original === 'object') pinned.set(original, null)
       throw Error('operation-readiness-unconfirmed')
     }
   }
 
-  function checked(subject: Subject): Status {
+  function checked(subject: Subject, original: OriginalBinding): Status {
+    requireCurrent(original && Object.isFrozen(original))
+    const first = pinned.get(original)
+    requireCurrent(first !== null)
     const { hotelId, actorId, sessionId, roomId, operationId } = subject
     requireCurrent([hotelId, actorId, sessionId, roomId].every(positive))
     requireCurrent(typeof operationId === 'string' &&
@@ -100,6 +119,13 @@ export function createScopedReadiness(sources: ReadinessSources): (subject: Subj
     requireCurrent(positive(localIssuerId) && positive(localDeviceId) &&
       positive(bindingEnd) && bindingEnd > started)
 
+    requireCurrent(localIssuerId === original.localIssuerId && localDeviceId === original.localDeviceId)
+    if (first) {
+      requireCurrent(sameOperation(identity, first.identity) && epoch === first.epoch &&
+        loginGeneration === first.loginGeneration && authenticationExpiresAt === first.authenticationExpiresAt &&
+        bindingEnd === first.bindingEnd)
+    }
+
     const state = executionEvidenceFor(identity)
     requireCurrent(state && matches(state) && state.localIssuerId === localIssuerId &&
       state.localDeviceId === localDeviceId)
@@ -124,7 +150,10 @@ export function createScopedReadiness(sources: ReadinessSources): (subject: Subj
     requireCurrent(last.active === true && last.epoch === epoch && positive(end) && end >= started &&
       end < Math.min(expiresAt, bindingEnd, authenticationExpiresAt))
 
-    return Object.freeze({ identity, bindingOnly, hostConfigured, physicalExecutionConfigured,
+    // A nested check may have invalidated the operation while reading the providers.
+    requireCurrent(pinned.get(original) === first)
+    if (!first) pinned.set(original, { identity, loginGeneration, epoch, authenticationExpiresAt, bindingEnd })
+    return Object.freeze({ identity, originalBinding: original, bindingOnly, hostConfigured, physicalExecutionConfigured,
       manufacturerAuthenticated: live.authenticated, hardwareConnectionVerified, cardExecutionEnabled,
       automaticCardActions, reservationGate, writeScopeGate, prewriteBlock })
   }

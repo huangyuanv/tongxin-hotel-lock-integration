@@ -151,6 +151,8 @@ async function api(path,body,method,traceBinding,singleOwner=null){
   if(path==='/api/hotels/'+auth.hotelId+'/frontdesk/transition'&&body?.action==='checkin'&&data.error==='query_only_route_disabled')
    throw Object.assign(Error('当前入口仅支持查询，未保存入住，未进入发卡流程。'),{只读拒绝入住:true});
   if(path===卡路径()+'/evidence-preview'){
+   if(data.error==='evidence_preparation_unavailable')
+    throw Object.assign(Error('未能核实发卡准备条件。'),{previewHold:data.error});
    if(data.error==='invalid_evidence_fields')throw Error('预览字段不匹配，请核对页面和服务版本。');
    if(data.error==='evidence_context_changed')throw Error('房态或住单已变化，请刷新后重新核对。');
    if(data.error==='preview_expired')throw Error('准备已过期，请重新核对房态。');
@@ -1389,6 +1391,24 @@ function 绘制同欣发卡(体){
 }
 function distinctPreviewRef(ref,id){const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;return typeof ref==='string'&&typeof id==='string'&&uuid.test(ref)&&uuid.test(id)&&ref.toLowerCase()!==id.toLowerCase()}
 async function 同欣单房准备(){
+ function 同欣准备失败提示(e,场景){
+  // 只有当前入住保存成功且房态回查一致，才会建立 checkin 场景。
+  const 入住提示=场景==='checkin'?'入住已保存。请勿重复办理入住，请先从房态核对原住单。':'';
+  if(e?.响应丢失===true)return 入住提示+'请求超时或通信中断，发卡准备结果未知。请先核对原操作，系统不自动重试，读写入口关闭。';
+  let 原因;
+  switch(e?.previewHold){
+   case 'op_not_permitted':原因='当前员工没有发卡权限，请联系本店管理员。';break;
+   case 'trusted_room_policy_sources_unavailable':原因='未能核实发卡条件，请检查授权和房间资料。无需放卡。';break;
+   case 'not_checked_in':原因='该房间没有有效住单，请先核对入住和离店时间。未发卡。';break;
+   case 'query_only_route_disabled':原因='当前入口仅支持查询，未进入发卡流程，无需放卡。';break;
+   case 'tongxin_preview_disabled':原因='本机未启用实体发卡，无需放卡。';break;
+   case 'tongxin_preview_scope_hold':原因='当前版本未开放发卡预约，无需放卡或重复登录。';break;
+   case 'evidence_preparation_unavailable':
+    原因='未能核实发卡准备条件。请核对当前员工、厂家会话和房锁设备绑定。无需放卡。';break;
+   default:原因='准备未通过：'+String(e?.message||'未取得可信服务端回执')+' 当前缺少有效准备回执，读写入口关闭。';
+  }
+  return 入住提示+原因;
+ }
  if(发卡&&roomReviewPending.has(发卡.roomId)){发卡.提示='原业务待核对，请核实操作记录。';绘制发卡();return;}
  if(busy||发卡?.刷新中||!发卡有效()||发卡.同欣已提交||globalThis.当前卡务厂商!=='tongxin')return;
  const 本轮=发卡,身份=auth,体=document.getElementById('db-issue-card-body');if(!体||本轮.已读||本轮.房锁证据||本轮.证据已提交)return;
@@ -1401,7 +1421,9 @@ async function 同欣单房准备(){
   if(回.executionEnabled&&(typeof 本轮.预期到店!=='string'||!(Date.parse(本轮.预期到店)<Date.parse(本轮.预期离店))||
      Date.parse(本轮.预期离店)<=Date.now()||同欣有效期限(回.confirmationDeadline)>Date.now()+120000))throw Error('住单起止时间未核实，请刷新房态。');
   本轮.确认勾选=null;本轮.房锁证据={...回};本轮.证据已提交=false;本轮.提示=回.executionEnabled?'准备完成，须由本人另行核对并确认。尚未预约、读卡或写卡。':'准备完成，当前仅可预览。';
- }catch(e){if(同欣单房当前(本轮,身份,体)){本轮.已读=null;本轮.提示=e?.previewHold==='op_not_permitted'?'当前员工没有发卡权限，请联系本店管理员。':e?.previewHold==='trusted_room_policy_sources_unavailable'?'未能核实发卡条件，请检查授权和房间资料。无需放卡。':e?.previewHold==='not_checked_in'?'该房间没有有效住单，请先核对入住和离店时间。未发卡。':e?.previewHold==='query_only_route_disabled'?'当前入口仅支持查询，未进入发卡流程，无需放卡。':e?.previewHold==='tongxin_preview_disabled'?'本机未启用实体发卡，无需放卡。':e?.previewHold==='tongxin_preview_scope_hold'?'当前版本未开放发卡预约，无需放卡或重复登录。':'准备未通过：'+String(e?.message||'未取得可信服务端回执')+' 当前缺少有效准备回执，读写入口关闭。';}}
+ }catch(e){
+  if(同欣单房当前(本轮,身份,体)){本轮.已读=null;本轮.提示=同欣准备失败提示(e,本轮.场景);}
+ }
  finally{if(busy===owner)busy=false;if(同欣单房当前(本轮,身份,体)){解锁对话();绘制发卡();}}
 }
 async function 同欣单房证据确认(){

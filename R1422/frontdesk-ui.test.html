@@ -45,7 +45,8 @@ window.addEventListener('error',e=>{document.getElementById('testReport').textCo
  }
  const modes=linkedCases||['public','preview','ready','timeout','wrongRoom','oldVersion','missingList','staleStay','badDate','badStart',
   'lostConfirm','preparationTimeout','emptyList','badEnd','readTimeout','wrongDateConfirm','wrongProof',
-  'expiredStay','unknownFlag','unknownWrite','otherRoomWrite','noClosure','staleAfterRead','authorityLost']
+  'expiredStay','unknownFlag','unknownWrite','otherRoomWrite','noClosure','staleAfterRead','authorityLost',
+  'preparationUnavailable','unrelatedDenied','ambiguousDenied','preparationBodyLost','preparationFailed']
  for(const entry of ['checkin','room'])for(const mode of modes){
   const seen=[],cardRoutes=()=>seen.filter(x=>!['transition','rooms'].includes(x))
   const op=crypto.randomUUID(),ref=crypto.randomUUID()
@@ -86,6 +87,11 @@ window.addEventListener('error',e=>{document.getElementById('testReport').textCo
      request=body.requestRef
      ensure(body.expectedStayId===room.stayId&&body.expectedRevision===4&&body.roomId===176&&!!body.requestRef,'预览绑定')
      if(mode==='preparationTimeout')throw new DOMException('fixture','AbortError')
+     if(mode==='preparationBodyLost')return {ok:true,status:200,async text(){throw new TypeError('fixture')}}
+     if(mode==='preparationFailed')return reply({error:'evidence_preparation_unavailable'},500)
+     if(mode==='preparationUnavailable')return reply({error:'evidence_preparation_unavailable'},403)
+     if(mode==='unrelatedDenied')return reply({error:'other_denial'},403)
+     if(mode==='ambiguousDenied')return reply({error:'evidence_preparation_unavailable',detail:'ignored'},403)
      if(mode==='oldVersion')return reply({error:'invalid_evidence_fields'},403)
      if(mode==='expiredStay')return reply({error:'not_checked_in'},403)
      if(mode==='staleStay')return reply({error:'evidence_context_changed'},403)
@@ -139,9 +145,25 @@ window.addEventListener('error',e=>{document.getElementById('testReport').textCo
    ensure(button&&!button.disabled,'准备入口缺失 '+$('dialog-body').textContent.slice(0,55))
    button.click();button.click();await settle()
    ensure(cardRoutes().join()==='evidence-preview','重复准备')
-   if(disabled||['wrongRoom','oldVersion','badDate','staleStay','preparationTimeout','expiredStay','unknownFlag'].includes(mode)){
+   if(disabled||['wrongRoom','oldVersion','badDate','staleStay','preparationTimeout','expiredStay','unknownFlag',
+    'preparationUnavailable','unrelatedDenied','ambiguousDenied','preparationBodyLost','preparationFailed'].includes(mode)){
     ensure(!$('db-evidence-confirm')&&!$('db-issue-confirm'),'意外开放确认')
     if(disabled)ensure(panel().includes('仅可预览'),'未显示仅预览')
+    if(['preparationUnavailable','unrelatedDenied','ambiguousDenied','preparationTimeout','preparationBodyLost','preparationFailed'].includes(mode)){
+     const notice=panel()
+     ensure(!发卡.房锁证据&&!$('db-issue-explicit-read'),'准备失败不得读写卡')
+     ensure(!notice.includes('未取得本次保存结果'),'不可混淆发卡准备与入住保存')
+     if(['preparationTimeout','preparationBodyLost'].includes(mode)){
+      ensure(notice.includes('发卡准备结果未知')&&notice.includes('不自动重试'),'准备超时或通信中断缺少待核提示')
+     }
+     ensure(!notice.includes('厂家登录过期')&&!notice.includes('厂家登录已失效'),'不能从普通拒绝推断厂家认证过期')
+     ensure(notice.includes('核对当前员工、厂家会话')===(mode==='preparationUnavailable'),'未区分准备来源与一般拒绝')
+     ensure(notice.includes('入住已保存')===(entry==='checkin'),'保存状态提示与入口不符')
+     if(entry==='checkin'){
+      ensure(notice.includes('请勿重复办理入住')&&notice.includes('房态'),'缺少已保存住单的后续指引')
+      ensure(seen.join()==='transition,rooms,evidence-preview','重复保存或自动重试')
+     }else ensure(!seen.includes('transition'),'房态入口不得办理入住')
+    }
     if(mode==='badDate')ensure(panel().includes('有效期与当前住单不一致'),'未校验到毫秒')
     if(mode==='wrongRoom')ensure(!发卡.房锁证据,'错误房号被接受')
     if(mode==='oldVersion')ensure(panel().includes('版本'),'字段不配套未明确提示')

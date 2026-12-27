@@ -79,9 +79,9 @@ async function fixture(change,exercise){
  const product=createTongxinProductApp(db,{
   hotelId:53,hotelCode:'fixture',
   makeInspection:access=>makeInspection({access,hotelId:53,roomId:176,localIssuerId:29,live:()=>false}),
-  issueReadinessFor:config.noReadiness?undefined:identity=>{
+  issueReadinessFor:config.noReadiness?undefined:(identity,originalBinding)=>{
    if(config.readinessError)throw Error('readiness unknown')
-   return Object.freeze({identity:config.otherSession?{...identity,sessionId:10}:identity,
+   return Object.freeze({originalBinding,identity:config.otherSession?{...identity,sessionId:10}:identity,
     reservationGate:true,writeScopeGate:true,prewriteBlock:null,bindingOnly:false,
     hostConfigured:true,physicalExecutionConfigured:true,manufacturerAuthenticated:true,
     hardwareConnectionVerified:true,cardExecutionEnabled:true,automaticCardActions:false,...config.flags})
@@ -91,7 +91,8 @@ async function fixture(change,exercise){
   evidencePreparation:{
    prepare:async i=>{
     assert.equal(i.mode,'PREPARE_ONLY');op=i.operationId;count.preview++;order.push('preview')
-    return {mode:'PREPARE_ONLY',assertCurrent(){},handle,localDeviceId:7,localIssuerId:29,expiresAt:now+60000}
+    if(config.preparationUnavailable)throw Error('synthetic private source unavailable')
+   return {mode:'PREPARE_ONLY',assertCurrent(){},handle,localDeviceId:7,localIssuerId:29,expiresAt:now+60000}
    },
    confirm:async(h,c)=>{assert.equal(h,handle);assert.equal(c,checkPolicy);count.policy++;order.push('policy')
     if(config.afterPolicy)Object.assign(config,config.afterPolicy)}
@@ -207,6 +208,8 @@ for(const entry of ['checkin','room']){
  }
 }
 for(const [name,change] of Object.entries({
+ 'missing original binding':{flags:{originalBinding:undefined}},
+ 'copied device identifiers':{flags:{originalBinding:Object.freeze({localIssuerId:29,localDeviceId:7})}},
  'no runtime evidence':{noReadiness:true},'readiness unconfirmed':{readinessError:true},
  'no policy guard':{noGate:true},'no device proof provider':{noProof:true},
  'scope hold':{hold:'tongxin_preview_scope_hold'},'unknown hardware':{flags:{hardwareConnectionVerified:false}},
@@ -411,7 +414,7 @@ async function browserRun(){
  const cases={
   public:{public:true,noReadiness:true},preview:{noReadiness:true},ready:{},
   wrongRoom:{room:'102'},expiredStay:{expired:true},staleStay:{revision:5},
-  authorityLost:{},readTimeout:{readTimeout:true},timeout:{timeout:true},
+  preparationUnavailable:{preparationUnavailable:true},authorityLost:{},readTimeout:{readTimeout:true},timeout:{timeout:true},
   missingList:{missingList:true},emptyList:{emptyList:true},
   badStart:{readback:{beginTime:from/1000+1}},badEnd:{readback:{endTime:to/1000+1}},
   noClosure:{readback:{operationCloseEligible:false}}
@@ -444,7 +447,7 @@ async function browserRun(){
  console.log('Open once within 120s: '+origin+prefix)
  const expected={
   public:'1000000',preview:'1000000',wrongRoom:'0000000',expiredStay:'0000000',staleStay:'0000000',
-  authorityLost:'1000000',readTimeout:'1111100',timeout:'1111110',emptyList:'1111110',missingList:'1111110'
+  preparationUnavailable:'1000000',authorityLost:'1000000',readTimeout:'1111100',timeout:'1111110',emptyList:'1111110',missingList:'1111110'
  }
  let failed=false
  try{

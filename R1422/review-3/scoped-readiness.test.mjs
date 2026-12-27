@@ -25,9 +25,10 @@ function fresh() {
   }
 }
 
+const original = () => Object.freeze({ localIssuerId: 5, localDeviceId: 6 })
 function adapter(state, options = {}) {
   let ticks = 0
-  return createScopedReadiness({
+  const read = createScopedReadiness({
     clock: () => ticks++ === 0 ? now : options.end ?? now,
     currentEmployeeLease: () => state.employee,
     loginFor: () => state.login,
@@ -37,6 +38,8 @@ function adapter(state, options = {}) {
       return state.evidence
     }
   })
+  const origin = Object.hasOwn(options, 'origin') ? options.origin : original()
+  return subject => read(subject, origin)
 }
 
 let passed = 0
@@ -59,9 +62,11 @@ function denied(label, change, options = {}) {
   })
 }
 
-test('synthetic control returns a detached snapshot with no internal references', () => {
-  const result = adapter(fresh())(identity)
-  assert.deepEqual(result, { ...gates, identity, manufacturerAuthenticated: true })
+test('synthetic control echoes the private origin without exposing provider state', () => {
+  const origin = original()
+  const result = adapter(fresh(), { origin })(identity)
+  assert.deepEqual(result, { ...gates, identity, originalBinding: origin, manufacturerAuthenticated: true })
+  assert.equal(result.originalBinding, origin)
   assert.ok(Object.isFrozen(result) && Object.isFrozen(result.identity))
   assert.notEqual(result.identity, identity)
 })
@@ -145,5 +150,48 @@ test('provider exception is not exposed', () => {
   const read = adapter(fresh(), { during() { throw Error('private fixture error') } })
   assert.throws(() => read(identity), deniedError)
 })
-assert.equal(passed, 88)
+for (const [name, origin] of [
+  ['missing', undefined], ['mutable', { ...original() }],
+  ['changed device', Object.freeze({ ...original(), localDeviceId: 8 })],
+  ['changed issuer', Object.freeze({ ...original(), localIssuerId: 8 })]
+]) denied(name + ' origin', () => {}, { origin })
+for (const field of ['loginGeneration', 'localIssuerId', 'localDeviceId', 'leaseEpoch', 'expiresAt']) {
+  test('coherent replacement of ' + field + ' is refused', () => {
+    const s = fresh()
+    const read = adapter(s)
+    read(identity)
+    const value = field === 'loginGeneration' ? Symbol() : s.binding[field] + 1
+    if (field === 'loginGeneration') s.login.loginGeneration = value
+    if (field === 'leaseEpoch') s.login.authenticationLeaseEpoch = s.employee.epoch = value
+    s.binding[field] = s.evidence[field] = value
+    assert.throws(() => read(identity), deniedError)
+  })
+}
+test('changes to login lifetime are refused', () => {
+  const s = fresh()
+  const read = adapter(s)
+  read(identity)
+  s.login.authenticationExpiresAt++
+  assert.throws(() => read(identity), deniedError)
+})
+test('withdrawal cannot be reversed for an already offered preview', () => {
+  const s = fresh()
+  const read = adapter(s)
+  read(identity)
+  s.evidence.hardwareConnectionVerified = false
+  assert.throws(() => read(identity), deniedError)
+  s.evidence.hardwareConnectionVerified = true
+  assert.throws(() => read(identity), deniedError)
+})
+test('a fresh observation cannot extend the original preparation lifetime', () => {
+  const s = fresh()
+  const read = adapter(s)
+  read(identity)
+  s.evidence.observedAt = now
+  s.evidence.expiresAt++
+  assert.equal(read(identity).writeScopeGate, true)
+  s.binding.expiresAt++
+  assert.throws(() => read(identity), deniedError)
+})
+assert.equal(passed, 100)
 console.log(passed, 'passed. Synthetic readiness only. No actual employee, manufacturer, device or database.')

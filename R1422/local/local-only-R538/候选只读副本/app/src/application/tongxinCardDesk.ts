@@ -16,7 +16,11 @@ export type CurrentPhysicalEvidencePort={confirmCurrent(input:{session:SessionCo
 // Application contract for a trusted, operation-scoped server adapter.
 // R1422's aggregate runtimeReadiness() is not an authorization for an employee.
 // No affirmative vendor status is inferred from a missing or unfamiliar gate.
-export type IssueReadinessFor=(subject:Readonly<EvidenceIdentity>)=>Readonly<{
+// A server-owned object retained through this operation. Never serialize it in a response.
+type OriginalBinding=Readonly<{localIssuerId:number;localDeviceId:number}>;
+type PreparationGuard=Readonly<{binding:OriginalBinding;assertCurrent:()=>void}>;
+export type IssueReadinessFor=(subject:Readonly<EvidenceIdentity>,original:OriginalBinding)=>Readonly<{
+ originalBinding:OriginalBinding;
  identity:Readonly<EvidenceIdentity>;bindingOnly:boolean;hostConfigured:boolean;
  physicalExecutionConfigured:boolean;manufacturerAuthenticated:boolean;
  hardwareConnectionVerified:boolean;cardExecutionEnabled:boolean;automaticCardActions:boolean;
@@ -40,9 +44,9 @@ export class TongxinCardDesk implements CardDeskPort {
  readonly readback?:CardDeskPort['readback'];
  readonly close?:CardDeskPort['close'];
  readonly cancelUnsent?:CardDeskPort['cancelUnsent'];
- private evidencePending=new Map<string,{identity:EvidenceIdentity;stay:Stay;deadline:number;handle:object;localDeviceId?:number;localIssuerId?:number;confirmAttempted?:boolean}>();
+ private evidencePending=new Map<string,{identity:EvidenceIdentity;stay:Stay;deadline:number;handle:object;localDeviceId?:number;localIssuerId?:number;confirmAttempted?:boolean;origin?:PreparationGuard}>();
  readonly requiresPreviewRef=true as const;readonly acceptsRoomSelection=true as const;
- private pending=new Map<string,{hotelId:number;roomId:number;sessionId:number;actorId:number;stay:Stay;roomIds:readonly number[];deadline:number;originalIssuer?:number;handle:Awaited<ReturnType<TongxinIssueHost['prepare']>>;attempted:boolean;readAttempted:boolean;readComplete:boolean}>();
+ private pending=new Map<string,{hotelId:number;roomId:number;sessionId:number;actorId:number;stay:Stay;roomIds:readonly number[];deadline:number;origin?:PreparationGuard;handle:Awaited<ReturnType<TongxinIssueHost['prepare']>>;attempted:boolean;readAttempted:boolean;readComplete:boolean}>();
  constructor(private options:{
   issueReadinessFor?:IssueReadinessFor;
   previewBlock?:(phase?:'prepare',room?:number)=> 'tongxin_preview_disabled'|'tongxin_preview_scope_hold'|undefined;
@@ -91,7 +95,7 @@ const captured=Object.freeze([...ids]);
   for(const [id,p]of this.evidencePending)if(!Number.isSafeInteger(p.deadline)||p.deadline<=this.now()){this.preparedRefs.delete(p);this.evidencePending.delete(id);}if(!(session.expiresAt instanceof Date)||!Number.isSafeInteger(session.expiresAt.getTime())||session.expiresAt.getTime()<=this.now())throw new RoomCardAccessError('preview_expired');
   const hold=this.options.previewBlock?.('prepare',roomId);if(hold)throw new RoomCardAccessError(hold);if(this.evidencePending.size>=100)throw new RoomCardAccessError('too_many_previews');
   const identity=Object.freeze({hotelId:session.hotelId,roomId,actorId:session.credentialId,sessionId:session.sessionId,operationId:randomUUID()});
-  const entry:{identity:EvidenceIdentity;stay:Stay;deadline:number;handle:object;localDeviceId?:number;localIssuerId?:number;confirmAttempted?:boolean}={identity,stay,deadline:Math.min(this.now()+120000,session.expiresAt.getTime()),handle:Object.freeze({})};
+  const entry:{identity:EvidenceIdentity;stay:Stay;deadline:number;handle:object;localDeviceId?:number;localIssuerId?:number;confirmAttempted?:boolean;origin?:PreparationGuard}={identity,stay,deadline:Math.min(this.now()+120000,session.expiresAt.getTime()),handle:Object.freeze({})};
   if(stay.stayId!==expectedStayId||!Number.isSafeInteger(expectedRevision)||expectedRevision<1||stay.frontdeskRevision!==expectedRevision)throw new RoomCardAccessError('evidence_context_changed');
   for(const prev of this.evidencePending.values())if(this.requestRefs.get(prev)===requestRef)throw new RoomCardAccessError("duplicate_request_ref");this.requestRefs.set(entry,requestRef);this.evidencePending.set(identity.operationId,entry);
   try{
@@ -102,6 +106,12 @@ const captured=Object.freeze([...ids]);
    const prepared=await port.prepare({...identity,mode:'PREPARE_ONLY'});
    if(!Number.isSafeInteger(selected)||selected<1||!Number.isSafeInteger(prepared.expiresAt)||prepared.mode!=='PREPARE_ONLY'||prepared.localIssuerId!==selected||!Number.isSafeInteger(prepared.localDeviceId)||prepared.localDeviceId<1||!prepared.handle||prepared.expiresAt<=this.now())throw new RoomCardAccessError('issuer_selection_changed');
    entry.localIssuerId=selected;entry.localDeviceId=prepared.localDeviceId;entry.handle=prepared.handle;entry.deadline=Math.min(entry.deadline,prepared.expiresAt);
+   // Retain the actual preparation guard and the initial selection across all awaits.
+   // A replacement login or newer hardware snapshot cannot take over this preview.
+   entry.origin=Object.freeze({
+    binding:Object.freeze({localIssuerId:selected,localDeviceId:prepared.localDeviceId}),
+    assertCurrent:prepared.assertCurrent.bind(prepared)
+   });
    const after=await this.stay(session,roomId);if(!sameIssueStay(after,stay)||entry.deadline<=this.now()||this.evidencePending.get(identity.operationId)!==entry)throw new RoomCardAccessError('evidence_context_changed');
    const ledger=this.options.previewLedger;
    if(!ledger||identity.hotelId!==53||roomId!==176||after.roomNo!=='101'||!Number.isFinite(entry.deadline))throw new RoomCardAccessError('evidence_context_changed');
@@ -126,7 +136,7 @@ const captured=Object.freeze([...ids]);
    if(await ledger.markReviewed(row)!==true)throw new RoomCardAccessError('evidence_context_changed');
    await recheckPreview();
    const executionEnabled=typeof stay.arrivalAt==='string'&&Date.parse(stay.arrivalAt)<Date.parse(stay.departureAt)&&
-    this.canOfferConfirmation(identity);
+    this.canOfferConfirmation(identity,entry.origin);
    if(executionEnabled)this.confirmationOffers.set(entry,'offered');
    this.preparedRefs.set(entry,previewRef);return {phase:'prepared',requestRef:this.requestRefs.get(entry),previewRef,operationId:identity.operationId,roomId,roomNo:after.roomNo,localDeviceId:prepared.localDeviceId,localIssuerId:selected,policyKind:'new-guest-offline-issue',expiresAt:stay.departureAt,confirmationDeadline:new Date(entry.deadline).toISOString(),requiresConfirmation:'CONFIRM_ROOM_LOCK_AND_SINGLE_GUEST_POLICY',executionEnabled};
   }catch(error){
@@ -159,14 +169,16 @@ const captured=Object.freeze([...ids]);
  private preparedRefs=new WeakMap<object,string>();
  // An operation which started as preview-only can never be upgraded in place.
  private confirmationOffers=new WeakMap<object,'offered'|'consumed'>();
- private canOfferConfirmation(subject:Readonly<EvidenceIdentity>):boolean{
+ private canOfferConfirmation(subject:Readonly<EvidenceIdentity>,origin?:PreparationGuard):boolean{
   const o=this.options;
   try{
    if(typeof o.issueReadinessFor!=='function'||typeof o.previewBlock!=='function'||
       o.previewBlock()!==undefined||[o.issueAudit,o.issuerSelection?.grantSelectedFor,
        o.physicalEvidence?.confirmCurrent,o.evidencePreparation?.confirm,o.issueReconciliation?.readback,
        o.previewLedger?.consumeOnce,o.host?.prepare].some(fn=>typeof fn!=='function'))return false;
-   const s=o.issueReadinessFor(subject),id=s?.identity;
+   if(!origin||origin.assertCurrent()!==undefined)return false;
+   const s=o.issueReadinessFor(subject,origin.binding),id=s?.identity;
+   if(s?.originalBinding!==origin.binding||origin.assertCurrent()!==undefined)return false;
    return id?.operationId===subject.operationId&&id.hotelId===subject.hotelId&&id.roomId===subject.roomId&&
     id.actorId===subject.actorId&&id.sessionId===subject.sessionId&&
     s.bindingOnly===false&&s.hostConfigured===true&&s.physicalExecutionConfigured===true&&
@@ -175,8 +187,8 @@ const captured=Object.freeze([...ids]);
     s.reservationGate===true&&s.writeScopeGate===true;
   }catch{return false;}
  }
- private requireReady(subject:Readonly<EvidenceIdentity>){
-  if(!this.canOfferConfirmation(subject))throw new RoomCardAccessError('tongxin_preview_scope_hold');
+ private requireReady(subject:Readonly<EvidenceIdentity>,origin?:PreparationGuard){
+  if(!this.canOfferConfirmation(subject,origin))throw new RoomCardAccessError('tongxin_preview_scope_hold');
  }
  async confirmPrepared(session:SessionContext,id:string,ref:string,requestRef:string){
   const p=this.evidencePending.get(id),ledger=this.options.previewLedger;
@@ -187,7 +199,7 @@ const captured=Object.freeze([...ids]);
   this.preparedRefs.delete(p);
   const blocked=this.options.previewBlock?.();if(blocked)throw new RoomCardAccessError(blocked);
   if(!offered)throw new RoomCardAccessError('tongxin_preview_disabled');
-  this.requireReady(p.identity);
+  this.requireReady(p.identity,p.origin);
   const row=Object.freeze({...p.identity,localIssuerId:p.localIssuerId,stayId:p.stay.stayId,departureAt:p.stay.departureAt,ref,until:p.deadline});
   if(await ledger.consumeOnce(row)!==true||this.evidencePending.get(id)!==p)throw new RoomCardAccessError('evidence_context_changed');
   this.confirmationOffers.set(p,'consumed');
@@ -203,7 +215,7 @@ const captured=Object.freeze([...ids]);
   if(this.confirmationOffers.get(p)!=='consumed')throw new RoomCardAccessError('tongxin_preview_disabled');
   this.confirmationOffers.delete(p);
   if(p.confirmAttempted)throw new RoomCardAccessError('evidence_confirmation_already_attempted');p.confirmAttempted=true;
-  const recheck=async()=>{const current=await this.stay(session,p.identity.roomId);this.requireReady(p.identity);
+  const recheck=async()=>{const current=await this.stay(session,p.identity.roomId);this.requireReady(p.identity,p.origin);
    if(session.hotelId!==p.identity.hotelId||session.sessionId!==p.identity.sessionId||session.credentialId!==p.identity.actorId||
       p.deadline<=this.now()||!sameIssueStay(current,p.stay))throw new RoomCardAccessError('evidence_context_changed');};
   await recheck();
@@ -228,7 +240,7 @@ const captured=Object.freeze([...ids]);
  if(!(p.deadline>this.now()))throw Error('post-confirm-expired-no-retry')
  if(!sameIssueStay(latest,p.stay))throw Error('post-confirm-changed-no-retry')
 }
-  return this.issuePreviewForOperation(session,p.identity.roomId,[p.identity.roomId],operationId,p.stay,p.deadline,selected);
+  return this.issuePreviewForOperation(session,p.identity.roomId,[p.identity.roomId],operationId,p.stay,p.deadline,p.origin);
  }
  async canPreviewLinked(session:SessionContext,roomId:number):Promise<boolean>{
   if(session.hotelId!==53||roomId!==176)return false;
@@ -239,7 +251,7 @@ const captured=Object.freeze([...ids]);
   if(this.options.evidencePreparation)throw new RoomCardAccessError('explicit_evidence_confirmation_required');
   return this.issuePreviewForOperation(session,roomId,requestedRoomIds,randomUUID());
  }
- private async issuePreviewForOperation(session:SessionContext,roomId:number,requestedRoomIds:readonly number[]|undefined,operationId:string,expectedStay?:Stay,evidenceDeadline?:number,originalIssuer?:number){
+ private async issuePreviewForOperation(session:SessionContext,roomId:number,requestedRoomIds:readonly number[]|undefined,operationId:string,expectedStay?:Stay,evidenceDeadline?:number,origin?:PreparationGuard){
   const stay=await this.stay(session,roomId);
   if(expectedStay&&!sameIssueStay(stay,expectedStay))throw new RoomCardAccessError('stay_changed');
   for(const [id,p]of this.pending)if(p.deadline<=this.now())this.pending.delete(id);
@@ -247,7 +259,7 @@ const captured=Object.freeze([...ids]);
   const roomIds=await this.issueRooms(session,roomId,requestedRoomIds);
   if(expectedStay&&(!Number.isSafeInteger(evidenceDeadline)||evidenceDeadline!<=this.now()))throw new RoomCardAccessError('preview_expired');
   const subject=Object.freeze({hotelId:session.hotelId,actorId:session.credentialId,sessionId:session.sessionId,roomId,operationId});
-  if(expectedStay)this.requireReady(subject);
+  if(expectedStay)this.requireReady(subject,origin);
   const handle=await this.options.host.prepare({...subject,stay,roomIds}).catch((err:unknown)=>{
    if(err instanceof Error&&err.message==='physical-card-execution-disabled')throw new RoomCardAccessError('tongxin_preview_disabled');
    if(err instanceof Error&&err.message==='prewrite-scope-contract-unverified-no-send')throw new RoomCardAccessError('tongxin_preview_scope_hold');
@@ -264,12 +276,12 @@ const captured=Object.freeze([...ids]);
   const authorizationRooms=[];for(const id of roomIds){const r=await authorizeRoomCard(this.options.access,session,id,new Date(this.now()),480,'issue_card');authorizationRooms.push({roomId:id,roomNo:r.roomNo});}
   if(deadline<=this.now())throw new RoomCardAccessError('preview_expired');
   if(expectedStay){
-   this.requireReady(subject);
+   this.requireReady(subject,origin);
    if(subject.sessionId!==session.sessionId||subject.actorId!==session.credentialId||
       subject.hotelId!==session.hotelId||authorizationRooms[0]?.roomNo!=='101')
     throw new RoomCardAccessError('evidence_context_changed');
   }
-  this.pending.set(operationId,{originalIssuer,hotelId:session.hotelId,roomId,sessionId:session.sessionId,actorId:session.credentialId,stay,roomIds,deadline,handle,attempted:false,readAttempted:false,readComplete:false});
+  this.pending.set(operationId,{origin,hotelId:session.hotelId,roomId,sessionId:session.sessionId,actorId:session.credentialId,stay,roomIds,deadline,handle,attempted:false,readAttempted:false,readComplete:false});
   return {operationId,mode:'issue',vendor:'tongxin',roomId,roomIds,authorizationRooms,roomNo:current.roomNo,expiresAt:stay.departureAt,confirmationDeadline:new Date(deadline).toISOString(),cardEvidence:{firstIssueContextBound:handle.newEncryptedCard===true,explicitCardReadRequired:typeof handle.readGuestCard==='function'},physicalCardWrittenVerified:false,physicalDoorOpenedVerified:false};
  }
  async readGuestCard(session:SessionContext,id:string,confirmation:'READ_CURRENT_GUEST_CARD'){
@@ -279,9 +291,9 @@ const captured=Object.freeze([...ids]);
   const subject=Object.freeze({hotelId:pending.hotelId,actorId:pending.actorId,sessionId:pending.sessionId,roomId:pending.roomId,operationId:id});
   const recheck=async()=>{if(this.options.evidencePreparation){
  const grant=await this.options.issuerSelection?.grantSelectedFor?.(session,subject)
- if(!pending.originalIssuer||grant!==pending.originalIssuer||this.pending.get(id)!==pending||session.sessionId!==pending.sessionId||session.credentialId!==pending.actorId||session.hotelId!==pending.hotelId)throw new RoomCardAccessError('issuer_selection_changed')
+ if(!pending.origin||grant!==pending.origin.binding.localIssuerId||this.pending.get(id)!==pending||session.sessionId!==pending.sessionId||session.credentialId!==pending.actorId||session.hotelId!==pending.hotelId)throw new RoomCardAccessError('issuer_selection_changed')
  }if(pending.attempted||pending.deadline<=this.now())throw new RoomCardAccessError('preview_expired');const ids=await this.issueRooms(session,pending.roomId,pending.roomIds);if(JSON.stringify(ids)!==JSON.stringify(pending.roomIds))throw new RoomCardAccessError('issue_rooms_changed');const stay=await this.stay(session,pending.roomId);
-  if(this.options.evidencePreparation)this.requireReady(subject);
+  if(this.options.evidencePreparation)this.requireReady(subject,pending.origin);
   if(!sameIssueStay(stay,pending.stay,!!this.options.evidencePreparation))throw new RoomCardAccessError('stay_changed');};
   // Reserve before the first await: concurrent HTTP reads must never enter
   // the physical reader twice. An unknown result keeps the reservation.
@@ -312,9 +324,9 @@ const captured=Object.freeze([...ids]);
   const subject=Object.freeze({hotelId:pending.hotelId,actorId:pending.actorId,sessionId:pending.sessionId,roomId:pending.roomId,operationId:id});
   const recheck=async()=>{checkOrigin();if(this.options.evidencePreparation){
  const grant=await this.options.issuerSelection?.grantSelectedFor?.(session,subject)
- if(!pending.originalIssuer||grant!==pending.originalIssuer||this.pending.get(id)!==pending||session.sessionId!==pending.sessionId||session.credentialId!==pending.actorId||session.hotelId!==pending.hotelId)throw new RoomCardAccessError('issuer_selection_changed')
+ if(!pending.origin||grant!==pending.origin.binding.localIssuerId||this.pending.get(id)!==pending||session.sessionId!==pending.sessionId||session.credentialId!==pending.actorId||session.hotelId!==pending.hotelId)throw new RoomCardAccessError('issuer_selection_changed')
  }if(pending.deadline<=this.now())throw new RoomCardAccessError('preview_expired');const ids=await this.issueRooms(session,pending.roomId,pending.roomIds);if(JSON.stringify(ids)!==JSON.stringify(pending.roomIds))throw new RoomCardAccessError('issue_rooms_changed');const stay=await this.stay(session,pending.roomId);
-  if(this.options.evidencePreparation)this.requireReady(subject);
+  if(this.options.evidencePreparation)this.requireReady(subject,pending.origin);
   if(!sameIssueStay(stay,pending.stay,!!this.options.evidencePreparation))throw new RoomCardAccessError('stay_changed');
  checkOrigin();const checkedAt=this.now();
  if(!Number.isSafeInteger(checkedAt)||!Number.isSafeInteger(pending.deadline)||pending.deadline<=checkedAt)throw new RoomCardAccessError('preview_expired');
