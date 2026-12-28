@@ -85,6 +85,29 @@ const captured=Object.freeze([...ids]);
   for(const id of captured){const room=await authorizeRoomCard(this.options.access,session,id,new Date(this.now()),480,'issue_card');if(room.roomId!==176||room.roomNo!=='101')throw new RoomCardAccessError('issue_rooms_changed');}
   return captured;
  }
+ // The single-room first-issue path is restricted by issueRooms. This live
+ // guard never grants permission or replaces a durable reservation or audit.
+ private lastDispatch?:Readonly<EvidenceIdentity & {stayId:string}>;
+ private assertNoOtherDispatch(subject:Readonly<EvidenceIdentity>,stay:Stay){
+  const previous=this.lastDispatch;
+  if(previous&&previous.hotelId===subject.hotelId&&previous.roomId===subject.roomId&&
+     previous.stayId===stay.stayId&&previous.operationId!==subject.operationId)
+   throw new RoomCardAccessError('tongxin_preview_scope_hold');
+ }
+ private async dispatchForReview(session:SessionContext,allowed:Set<number>){
+  const previous=this.lastDispatch;
+  if(!previous||previous.hotelId!==session.hotelId||!allowed.has(previous.roomId))return [];
+  try{
+   const current=await this.stay(session,previous.roomId);
+   await authorizeRoomCard(this.options.access,session,previous.roomId,new Date(this.now()),480,'issue_card');
+   if(this.lastDispatch!==previous||previous.hotelId!==session.hotelId||current.stayId!==previous.stayId)return [];
+   const owner=previous.actorId===session.credentialId&&previous.sessionId===session.sessionId;
+   return [{roomId:previous.roomId,stayId:current.stayId,...(owner?{operationId:previous.operationId}:{})}];
+  }catch(error){
+   if(error instanceof RoomCardAccessError)return [];
+   throw error;
+  }
+ }
  private requestRefs=new WeakMap<object,string>();
  async issueEvidencePreview(session:SessionContext,roomId:number,requestRef:string,expectedRevision:number,expectedStayId:string){
   if(typeof requestRef!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestRef))throw new RoomCardAccessError('invalid_request_ref');
@@ -97,6 +120,7 @@ const captured=Object.freeze([...ids]);
   const identity=Object.freeze({hotelId:session.hotelId,roomId,actorId:session.credentialId,sessionId:session.sessionId,operationId:randomUUID()});
   const entry:{identity:EvidenceIdentity;stay:Stay;deadline:number;handle:object;localDeviceId?:number;localIssuerId?:number;confirmAttempted?:boolean;origin?:PreparationGuard}={identity,stay,deadline:Math.min(this.now()+120000,session.expiresAt.getTime()),handle:Object.freeze({})};
   if(stay.stayId!==expectedStayId||!Number.isSafeInteger(expectedRevision)||expectedRevision<1||stay.frontdeskRevision!==expectedRevision)throw new RoomCardAccessError('evidence_context_changed');
+  this.assertNoOtherDispatch(identity,stay);
   for(const prev of this.evidencePending.values())if(this.requestRefs.get(prev)===requestRef)throw new RoomCardAccessError("duplicate_request_ref");this.requestRefs.set(entry,requestRef);this.evidencePending.set(identity.operationId,entry);
   try{
    const current=await this.stay(session,roomId);
@@ -135,6 +159,7 @@ const captured=Object.freeze([...ids]);
    await recheckPreview();
    if(await ledger.markReviewed(row)!==true)throw new RoomCardAccessError('evidence_context_changed');
    await recheckPreview();
+   this.assertNoOtherDispatch(identity,stay);
    const executionEnabled=typeof stay.arrivalAt==='string'&&Date.parse(stay.arrivalAt)<Date.parse(stay.departureAt)&&
     this.canOfferConfirmation(identity,entry.origin);
    if(executionEnabled)this.confirmationOffers.set(entry,'offered');
@@ -187,7 +212,8 @@ const captured=Object.freeze([...ids]);
     s.reservationGate===true&&s.writeScopeGate===true;
   }catch{return false;}
  }
- private requireReady(subject:Readonly<EvidenceIdentity>,origin?:PreparationGuard){
+ private requireReady(subject:Readonly<EvidenceIdentity>,stay:Stay,origin?:PreparationGuard){
+  this.assertNoOtherDispatch(subject,stay);
   if(!this.canOfferConfirmation(subject,origin))throw new RoomCardAccessError('tongxin_preview_scope_hold');
  }
  async confirmPrepared(session:SessionContext,id:string,ref:string,requestRef:string){
@@ -199,7 +225,7 @@ const captured=Object.freeze([...ids]);
   this.preparedRefs.delete(p);
   const blocked=this.options.previewBlock?.();if(blocked)throw new RoomCardAccessError(blocked);
   if(!offered)throw new RoomCardAccessError('tongxin_preview_disabled');
-  this.requireReady(p.identity,p.origin);
+  this.requireReady(p.identity,p.stay,p.origin);
   const row=Object.freeze({...p.identity,localIssuerId:p.localIssuerId,stayId:p.stay.stayId,departureAt:p.stay.departureAt,ref,until:p.deadline});
   if(await ledger.consumeOnce(row)!==true||this.evidencePending.get(id)!==p)throw new RoomCardAccessError('evidence_context_changed');
   this.confirmationOffers.set(p,'consumed');
@@ -215,7 +241,7 @@ const captured=Object.freeze([...ids]);
   if(this.confirmationOffers.get(p)!=='consumed')throw new RoomCardAccessError('tongxin_preview_disabled');
   this.confirmationOffers.delete(p);
   if(p.confirmAttempted)throw new RoomCardAccessError('evidence_confirmation_already_attempted');p.confirmAttempted=true;
-  const recheck=async()=>{const current=await this.stay(session,p.identity.roomId);this.requireReady(p.identity,p.origin);
+  const recheck=async()=>{const current=await this.stay(session,p.identity.roomId);this.requireReady(p.identity,p.stay,p.origin);
    if(session.hotelId!==p.identity.hotelId||session.sessionId!==p.identity.sessionId||session.credentialId!==p.identity.actorId||
       p.deadline<=this.now()||!sameIssueStay(current,p.stay))throw new RoomCardAccessError('evidence_context_changed');};
   await recheck();
@@ -259,7 +285,7 @@ const captured=Object.freeze([...ids]);
   const roomIds=await this.issueRooms(session,roomId,requestedRoomIds);
   if(expectedStay&&(!Number.isSafeInteger(evidenceDeadline)||evidenceDeadline!<=this.now()))throw new RoomCardAccessError('preview_expired');
   const subject=Object.freeze({hotelId:session.hotelId,actorId:session.credentialId,sessionId:session.sessionId,roomId,operationId});
-  if(expectedStay)this.requireReady(subject,origin);
+  if(expectedStay)this.requireReady(subject,expectedStay,origin);
   const handle=await this.options.host.prepare({...subject,stay,roomIds}).catch((err:unknown)=>{
    if(err instanceof Error&&err.message==='physical-card-execution-disabled')throw new RoomCardAccessError('tongxin_preview_disabled');
    if(err instanceof Error&&err.message==='prewrite-scope-contract-unverified-no-send')throw new RoomCardAccessError('tongxin_preview_scope_hold');
@@ -276,7 +302,7 @@ const captured=Object.freeze([...ids]);
   const authorizationRooms=[];for(const id of roomIds){const r=await authorizeRoomCard(this.options.access,session,id,new Date(this.now()),480,'issue_card');authorizationRooms.push({roomId:id,roomNo:r.roomNo});}
   if(deadline<=this.now())throw new RoomCardAccessError('preview_expired');
   if(expectedStay){
-   this.requireReady(subject,origin);
+   this.requireReady(subject,expectedStay,origin);
    if(subject.sessionId!==session.sessionId||subject.actorId!==session.credentialId||
       subject.hotelId!==session.hotelId||authorizationRooms[0]?.roomNo!=='101')
     throw new RoomCardAccessError('evidence_context_changed');
@@ -293,7 +319,7 @@ const captured=Object.freeze([...ids]);
  const grant=await this.options.issuerSelection?.grantSelectedFor?.(session,subject)
  if(!pending.origin||grant!==pending.origin.binding.localIssuerId||this.pending.get(id)!==pending||session.sessionId!==pending.sessionId||session.credentialId!==pending.actorId||session.hotelId!==pending.hotelId)throw new RoomCardAccessError('issuer_selection_changed')
  }if(pending.attempted||pending.deadline<=this.now())throw new RoomCardAccessError('preview_expired');const ids=await this.issueRooms(session,pending.roomId,pending.roomIds);if(JSON.stringify(ids)!==JSON.stringify(pending.roomIds))throw new RoomCardAccessError('issue_rooms_changed');const stay=await this.stay(session,pending.roomId);
-  if(this.options.evidencePreparation)this.requireReady(subject,pending.origin);
+  if(this.options.evidencePreparation)this.requireReady(subject,pending.stay,pending.origin);
   if(!sameIssueStay(stay,pending.stay,!!this.options.evidencePreparation))throw new RoomCardAccessError('stay_changed');};
   // Reserve before the first await: concurrent HTTP reads must never enter
   // the physical reader twice. An unknown result keeps the reservation.
@@ -326,7 +352,7 @@ const captured=Object.freeze([...ids]);
  const grant=await this.options.issuerSelection?.grantSelectedFor?.(session,subject)
  if(!pending.origin||grant!==pending.origin.binding.localIssuerId||this.pending.get(id)!==pending||session.sessionId!==pending.sessionId||session.credentialId!==pending.actorId||session.hotelId!==pending.hotelId)throw new RoomCardAccessError('issuer_selection_changed')
  }if(pending.deadline<=this.now())throw new RoomCardAccessError('preview_expired');const ids=await this.issueRooms(session,pending.roomId,pending.roomIds);if(JSON.stringify(ids)!==JSON.stringify(pending.roomIds))throw new RoomCardAccessError('issue_rooms_changed');const stay=await this.stay(session,pending.roomId);
-  if(this.options.evidencePreparation)this.requireReady(subject,pending.origin);
+  if(this.options.evidencePreparation)this.requireReady(subject,pending.stay,pending.origin);
   if(!sameIssueStay(stay,pending.stay,!!this.options.evidencePreparation))throw new RoomCardAccessError('stay_changed');
  checkOrigin();const checkedAt=this.now();
  if(!Number.isSafeInteger(checkedAt)||!Number.isSafeInteger(pending.deadline)||pending.deadline<=checkedAt)throw new RoomCardAccessError('preview_expired');
@@ -339,7 +365,15 @@ const captured=Object.freeze([...ids]);
   };
   try{await record('started','explicit-confirmation');}catch{return {vendor:'tongxin',operationId:id,roomId:pending.roomId,roomIds:pending.roomIds,state:'failed',reason:'product-issue-audit-unavailable-not-sent',requestNotSent:true,cardMayBeModified:false,retryAllowed:false,physicalCardWrittenVerified:false,physicalDoorOpenedVerified:false};}
   // Audit storage can await; authorization and stay must still be current before handing off.
-  try{await recheck();checkOrigin();}catch(error){try{await record('failed','context-changed-not-sent');}catch{}throw error;}
+  try{
+   await recheck();checkOrigin();
+   // No await between the last duplicate check and claiming this stay.
+   // Keep the pointer even when the caller never receives a response.
+   if(this.options.evidencePreparation){
+    this.assertNoOtherDispatch(subject,pending.stay);
+    this.lastDispatch=Object.freeze({...subject,stayId:pending.stay.stayId});
+   }
+  }catch(error){try{await record('failed','context-changed-not-sent');}catch{}throw error;}
   try{const outcome=await pending.handle.execute('WRITE_CARD',recheck);
    const notSent=new Set(['issue-audit-unavailable-not-sent','issue-context-ended-not-sent','issue-plan-unavailable-not-sent','issue-plan-blocked-not-sent','issue-card-evidence-expired-not-sent','issue-private-data-unavailable-not-sent','issue-prewrite-scope-unverified-not-sent']);
    const snapshot=Object.freeze({...outcome});
@@ -395,7 +429,10 @@ const captured=Object.freeze([...ids]);
   const allowed=new Set((await this.listRooms(session,'either')).items.map(room=>room.roomId));
   const capabilities={resolve:false,inspectCard:false};
   if(!allowed.size)return {items:[],coverage:'local-product-review-only',capabilities};
-  try{const rows=await this.options.reviews.listOpen(session.hotelId);return {items:rows.filter(row=>row.roomId!==null&&allowed.has(row.roomId)).map(row=>({reviewId:row.reviewId,operationId:row.operationId,operationType:row.operationType,roomId:row.roomId,cardNumber:row.cardNumber,expectedExpiresSeconds:row.expectedExpiresSeconds,previousExpiresSeconds:row.previousExpiresSeconds,reason:row.reason,createdAt:row.createdAt})),coverage:'local-product-review-only',capabilities};}
+  try{
+   const rows=await this.options.reviews.listOpen(session.hotelId);
+   const issueHolds=await this.dispatchForReview(session,allowed);
+   return {...(issueHolds.length?{issueHolds}:{}),items:rows.filter(row=>row.roomId!==null&&allowed.has(row.roomId)).map(row=>({reviewId:row.reviewId,operationId:row.operationId,operationType:row.operationType,roomId:row.roomId,cardNumber:row.cardNumber,expectedExpiresSeconds:row.expectedExpiresSeconds,previousExpiresSeconds:row.previousExpiresSeconds,reason:row.reason,createdAt:row.createdAt})),coverage:'local-product-review-only',capabilities};}
   catch{throw new RoomCardAccessError('card_review_store_unavailable');}
  }
  async operationStatus(session:SessionContext,operationId:string){

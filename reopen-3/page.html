@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; img-src data:">
+<title>#3 入口与重开对照</title>
+<style>body{margin:2rem auto;max-width:72rem;font:16px/1.6 system-ui;color:#15314a}pre{white-space:pre-wrap}iframe{height:1px;width:1px;border:0}</style>
+<h1>入口、旧回调、迟到许可与待核状态</h1>
+<p>限本机回环。原控制器与业务路由，合成员工和住单。计数不代表实体发卡。</p>
+<pre id="report"></pre>
+<template id="shell">
+ <div class="demo-banner"></div><div class="preview-pill"></div><div class="date"></div><div class="hotel-switch"></div>
+ <button class="profile"></button><div class="brand"></div><nav id="platform-nav"></nav><p id="breadcrumb"></p>
+ <div id="assist-fab"></div><div id="assist-drawer"></div><main></main>
+ <dialog id="preview-dialog"><div class="tiny-label"></div><h2 id="dialog-title"></h2>
+ <button id="dialog-close">关闭</button><div id="dialog-body"></div>
+ <button id="dialog-cancel">返回</button><button id="dialog-confirm">确认</button></dialog>
+ <script>
+ Date.now=()=>parent.fixed
+ window.lab={requests:[],pending:0,hold:false,drop:null,release:null}
+ window.fetch=async(path,options={})=>{
+  const key=path.split('/').at(-1).split('?')[0]
+  lab.requests.push({key,post:options.method==='POST'})
+  lab.pending++
+  try{
+   const r=await parent.relay({path,body:options.body&&JSON.parse(options.body)})
+   if(key==='reviews'&&lab.slowList)await new Promise(release=>{lab.unblockList=release})
+   if(key==='reviews'&&lab.noList)throw new TypeError('list interrupted')
+   if(key==='readiness'&&lab.hold){
+    lab.hold=false
+    await new Promise(release=>{lab.release=release})
+   }
+   // The original application has already completed and recorded the attempt.
+   if(key==='confirm'&&lab.drop){
+    const drop=lab.drop;lab.drop=null;lab.lost=true
+    if(drop==='lost-body')return {ok:true,status:r.code,async text(){throw new TypeError('body interrupted')}}
+    throw new TypeError('response interrupted')
+   }
+   return Response.json(r.value,{status:r.code})
+  }finally{lab.pending--}
+ }
+ </script>
+ <script src="./client.js"></script>
+ <script>
+ ;(()=>{
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,1))
+  const until=async test=>{for(let i=0;i<900;i++){if(test())return;await tick()}throw Error('timeout')}
+  const settle=async()=>{await tick();await until(()=>!busy&&!lab.pending)}
+  const assert=(ok,what)=>{if(!ok)throw Error(what)}
+  const live=id=>!!$(id)&&!$(id).disabled
+  const elem=id=>{assert(live(id),'not active '+id);return $(id)}
+  const press=async id=>{const el=elem(id);el.click();el.click();await settle()}
+  const read='db-issue-explicit-read',write='db-issue-confirm',approve='db-evidence-confirm',prepare='db-issue-prepare'
+  const open=async()=>{document.querySelector('[data-db-issue]').click();await settle()}
+  const posts=()=>lab.requests.filter(x=>x.post).length
+  const current=()=>lab.requests.length
+  const probe=async level=>{
+   await parent.relay({level})
+   assert(await 复核同欣入口(()=>true)&&同欣入口===level,'unexpected level')
+   绘制发卡()
+  }
+  async function start(entry){
+   await until(()=>productReady)
+   auth={hotelId:53,token:'synthetic_only_fixture'}
+   await enterProduct();await settle()
+   if(entry==='room')await open()
+   else{
+    document.querySelector('[data-db-checkin]').click()
+    if(live('dialog-confirm')){
+     const local=t=>new Date(Date.now()+28800000+t).toISOString().slice(0,16)
+     $('db-guest').value='合成';$('db-arrival').value=local(-3600000);$('db-departure').value=local(3600000)
+     await press('dialog-confirm')
+    }
+   }
+  }
+  async function arm(writeStage){
+   await press(prepare)
+   assert($(approve)?.disabled,'missing policy consent')
+   elem('db-evidence-consent').click();await settle()
+   await press(approve)
+   assert($(read)?.disabled,'missing read consent')
+   elem('db-issue-read-consent').click();await settle()
+   if(!writeStage)return elem(read)
+   await press(read)
+   assert($(write)?.disabled,'missing write consent')
+   elem('db-issue-consent').click();await settle()
+   return elem(write)
+  }
+  function snapshot(op){
+   const text=$('db-issue-card-body')?.textContent||''
+   return {hold:!live(prepare)&&!live(approve)&&!live(read)&&!live(write)&&/待核|未核实|未决/.test(text),
+    prepare:live(prepare),reference:text.includes(op)||$('db-guest-operation-id')?.value===op}
+  }
+  window.exercise=async(entry,mode)=>{
+   await start(entry)
+   const result={extra:0,replay:0}
+   if(mode==='default'||mode==='synthetic'){
+    const offered=live(prepare)
+    if(offered)await press(prepare)
+    result.reachable=!!$(approve)
+    result.stop=mode==='default'?entry==='checkin'?posts()?'save-403':'save-disabled':offered?'preview-403':'preview-disabled':
+     result.reachable?'await-policy-consent':'preview-only'
+    if(mode==='synthetic'){
+     assert(!!发卡.房锁证据,'preview missing')
+     assert(发卡.房锁证据.executionEnabled===!parent.base,'unexpected preview grant')
+     if(!parent.base)assert($(approve)?.disabled,'no independent consent')
+    }
+    assert(!$(read)&&!$(write),'unexpected action')
+    return {result}
+   }
+   const writeStage=mode.endsWith('-write')||mode.startsWith('lost-')
+   const original=await arm(writeStage),callback=original.onclick,op=发卡.已读.operationId
+   if(mode.startsWith('stale-')){
+    await probe('query-only')
+    assert(!original.isConnected,'old control attached')
+    const runOld=async()=>{
+     const before=current()
+     await callback.call(original);original.click();await settle()
+     result.extra+=current()-before
+    }
+    await runOld()
+    await probe('business');await runOld()
+    assert(!live(read)&&!live(write),'old operation resumed')
+    elem('dialog-close').click();await open()
+    const next=await arm(writeStage)
+    assert(发卡.已读.operationId!==op,'duplicate operation')
+    await runOld()
+    result.blocked=next.isConnected&&!next.disabled&&elem(writeStage?'db-issue-consent':'db-issue-read-consent').checked
+    return {result}
+   }
+   if(mode.startsWith('late-')){
+    lab.hold=true;original.click()
+    await until(()=>!!lab.release)
+    const restricted=writeStage?'unknown':'query-only'
+    await probe(restricted)
+    const before=current()
+    lab.release();await settle()
+    result.extra=current()-before
+    result.blocked=同欣入口===restricted&&发卡.入口允许确认===false&&!live(read)&&!live(write)
+    return {result}
+   }
+   lab.drop=mode
+   await press(write)
+   result.pending=!!lab.lost&&发卡.同欣已提交===true&&发卡.结果.get(op)?.state==='needs_review'&&snapshot(op).hold
+   const before=current(),sent=posts()
+   await callback.call(original);original.click();await settle()
+   result.extra=current()-before
+   elem('dialog-close').click();await open()
+   result.dialog=snapshot(op)
+   result.side=!!$('db-issue-hold')&&!($('db-review-empty')&&!$('db-review-empty').hidden)
+   const again=current()
+   await callback.call(original);original.click();await settle()
+   result.extra+=current()-again
+   result.replay=posts()-sent
+   result.dialogCalls=current()-before
+   return {result,op}
+  }
+  window.reopen=async(op,result,mode)=>{
+   lab.noList=mode==='lost-no-list'
+   if(mode==='lost-slow-list'){
+    lab.slowList=true
+    await until(()=>productReady)
+    auth={hotelId:53,token:'synthetic_only_fixture'}
+    await enterProduct()
+    await until(()=>!!lab.unblockList)
+    document.querySelector('[data-db-issue]').click()
+    const button=elem(prepare),n=current()
+    button.click();button.click();await tick()
+    result.waited=!!busy&&current()===n
+    lab.unblockList();await settle()
+    assert(current()===n,'late review dispatched a request')
+   }else await start('room')
+   if(lab.noList)result.unavailable=!!$('db-card-review-body')?.querySelector('[role=alert]')
+   result.reload=snapshot(op)
+   result.auto=lab.requests.map(r=>r.key)
+   result.replay+=posts()
+   const input=elem('db-guest-operation-id')
+   result.manual=input.value!==op
+   if(result.manual){input.value=op;input.dispatchEvent(new Event('input'))}
+   assert(!$('tx-readback')&&!$('tx-cancel')&&!$('tx-close'),'restored card controls')
+   const before=current()
+   elem('db-guest-operation-query').click();await settle()
+   const text=$('db-guest-operation-status').textContent
+   result.query=current()===before+1&&lab.requests.at(-1).key==='operation'&&
+    /本窗口停止新发卡/.test(text)&&!live(prepare)&&!live(write)
+   return result
+  }
+ })()
+ </script>
+</template>
+<script>
+const cases=__CASES__,output=[]
+window.fixed=__TIME__
+window.base=__BASE__
+const report=document.getElementById('report')
+let tag
+window.relay=async msg=>{
+ const reply=await fetch('./action',{method:'POST',body:JSON.stringify({tag,...msg}),
+  headers:{'content-type':'application/json'},credentials:'omit',redirect:'error'})
+ if(!reply.ok)throw Error('test request rejected')
+ return reply.json()
+}
+async function page(){
+ const frame=document.createElement('iframe')
+ const loaded=new Promise(resolve=>{frame.onload=resolve})
+ frame.srcdoc=document.getElementById('shell').innerHTML
+ document.body.append(frame)
+ await loaded
+ return frame
+}
+;(async()=>{
+ for(const [entry,mode] of cases){
+  tag=entry+'/'+mode
+  await relay({begin:true})
+  let frame=await page()
+  const {result,op}=await frame.contentWindow.exercise(entry,mode)
+  frame.remove()
+  if(op){
+   // A new document and controller, no old JS objects or old DOM nodes.
+   frame=await page()
+   await frame.contentWindow.reopen(op,result,mode)
+   frame.remove()
+  }
+  const row=await relay({end:true,result})
+  output.push(row.summary)
+  report.textContent=output.join('\n')
+ }
+ window.__pageCheck={result:'PASS',total:output.length,failed:0,output}
+})().catch(async e=>{
+ report.textContent+='\nFAIL '+tag+' '+e.message
+ window.__pageCheck={result:'FAIL',tag,error:e.message,total:output.length}
+ await relay({failure:e.message}).catch(()=>{})
+})
+</script></html>
