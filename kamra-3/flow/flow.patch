@@ -1,0 +1,1114 @@
+diff --git a/frontend/src/components/CheckInDialog.tsx b/frontend/src/components/CheckInDialog.tsx
+--- a/frontend/src/components/CheckInDialog.tsx
++++ b/frontend/src/components/CheckInDialog.tsx
+@@ -17,6 +17,7 @@
+ import { useT, t as translateUI, useUILanguage } from "../lib/i18n"
+ import { cn } from "../lib/utils"
+ import { Button } from "./ui/button"
++import TongxinReview from "./TongxinReview"
+ import { Badge } from "./ui/badge"
+ import { Sheet } from "./ui/sheet"
+ import { IdDocumentField } from "./IdDocumentField"
+@@ -64,6 +65,32 @@
+   name: string
+   room_number: string
+   housekeeping_status: string
++}
++
++// An unresolved arrival remains visible even if the wizard is closed before its response.
++// The opaque marker is supplied only for a pre-provisioned synthetic reservation.
++function arrivalKey(flow: Flow) {
++  const marker = flow.keys.arrival_marker
++  return flow.keys.adapter === "tongxin" && marker && /^[a-f0-9]{64}$/.test(marker)
++    ? "kamra.tx.drill:arrival:" + marker : null
++}
++
++function holdArrival(flow: Flow, mode: "read" | "start" | "resolved") {
++  const key = arrivalKey(flow)
++  if (!key) return false
++  try {
++    const store = window.localStorage
++    if (mode === "resolved" || (mode === "read" && flow.reservation.status === "Checked In")) {
++      store.removeItem(key)
++      return false
++    }
++    if (store.getItem(key) !== null) return true
++    if (mode === "read") return false
++    store.setItem(key, "pending")
++    return store.getItem(key) !== "pending"
++  } catch {
++    return true
++  }
+ }
+ 
+ interface Flow {
+@@ -176,6 +203,7 @@
+   }
+   grc: { signed: boolean }
+   keys: {
++    arrival_marker?: string | null
+     count: number
+     cards: string
+     issued_by: string | null
+@@ -355,7 +383,7 @@
+   const [error, setError] = useState<string | null>(null)
+   const [finished, setFinished] = useState<{
+     room: string | null
+-    keys?: { message: string; adapter?: string } | null
++    keys?: { message: string; adapter?: string; tongxin_review?: boolean } | null
+   } | null>(null)
+ 
+   // per-step drafts
+@@ -390,6 +418,7 @@
+ 
+   const adopt = useCallback((f: Flow) => {
+     setFlow(f)
++    if (holdArrival(f, "read")) setUncertain(true)
+     setError(null)
+     if (f.key_result?.message) setKeyMessage(f.key_result.message)
+   }, [])
+@@ -624,13 +653,17 @@
+       setUncertain(true)
+       return
+     }
++    if (holdArrival(flow, "start")) {
++      setUncertain(true)
++      return
++    }
+     confirming.current = true
+     setBusy(true)
+     setError(null)
+     try {
+       const out = await call<{
+         ok: boolean; reservation: string; room: string | null
+-        keys?: { message: string; adapter?: string }
++        keys?: { message: string; adapter?: string; tongxin_review?: boolean }
+       }>(
+         "kamra.api.check_in",
+         {
+@@ -645,6 +678,7 @@
+         await load()
+         return
+       }
++      holdArrival(flow, "resolved")
+       setFinished({ room: flow.room.room_number ?? out.room, keys: out.keys ?? null })
+     } catch (e) {
+       if (tongxin) setUncertain(true)
+@@ -664,8 +698,10 @@
+ 
+   if (finished && flow) {
+     const hold = tongxin || finished.keys?.adapter === "tongxin"
++    // Sheet captures onClose once for Escape. Remount so keyboard and button both reload.
+     return (
+       <Sheet
++        key="arrival-complete"
+         wide
+         title={translateUI(title)}
+         description={translateUI(description)}
+@@ -709,6 +745,9 @@
+               {t("Tongxin key issuance not verified. Check the original operation before handing over a key. Do not issue again.")}
+             </p>
+           )}
++          {hold && finished.keys?.tongxin_review === true && flow.reservation.name === props.reservation && (
++            <TongxinReview key={props.reservation} reservation={props.reservation} />
++          )}
+           {!hold && (finished.keys?.message || keyMessage) && (
+             <p className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-700">
+               <KeyRound className="mt-0.5 size-4 shrink-0 text-zinc-500" aria-hidden />
+@@ -722,7 +761,7 @@
+ 
+   if (uncertain) {
+     return (
+-      <Sheet wide title={title} onClose={props.onDone}
++      <Sheet key="arrival-unknown" wide title={title} onClose={props.onDone}
+         footer={<Button disabled={busy} onClick={props.onDone}>{t("Return to stay")}</Button>}>
+         <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+           {t("Check-in result unknown. Reopen the stay and check the original operation. Do not repeat check-in or issue a key.")}
+@@ -749,7 +788,7 @@
+       wide
+       title={translateUI(title)}
+       description={translateUI(description)}
+-      onClose={props.onClose}
++      onClose={() => { if (!confirming.current) props.onClose() }}
+       footer={
+         <StepFlowFooter
+           start={
+diff --git a/frontend/src/components/RoomDrawer.tsx b/frontend/src/components/RoomDrawer.tsx
+--- a/frontend/src/components/RoomDrawer.tsx
++++ b/frontend/src/components/RoomDrawer.tsx
+@@ -34,6 +34,7 @@
+ import { cn } from "../lib/utils"
+ import { Sheet } from "./ui/sheet"
+ import { Button } from "./ui/button"
++import TongxinReview from "./TongxinReview"
+ import { Badge } from "./ui/badge"
+ import { HkMediaView } from "./HkMedia"
+ import { GuestRequests, StayBilling } from "./RoomStayPanels"
+@@ -519,6 +520,9 @@
+               {tn(s.adults, "{n} adult", "{n} adults")}
+               {s.children ? ` + ${tn(s.children, "{n} child", "{n} children")}` : ""}
+             </div>
++            {d.can.desk && s.tongxin_pending === true && s.tongxin_review === true && (
++              <TongxinReview key={s.name} reservation={s.name} />
++            )}
+             {d.can.desk && s.tongxin_pending === true && (
+               <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                 {t("Tongxin key issuance not verified. Check the original operation. Do not issue again.")}
+diff --git a/frontend/src/components/TongxinReview.tsx b/frontend/src/components/TongxinReview.tsx
+new file mode 100644
+--- /dev/null
++++ b/frontend/src/components/TongxinReview.tsx
+@@ -0,0 +1,172 @@
++import { useEffect, useRef, useState } from "react"
++import { FlaskConical, ChevronRight, LockKeyhole } from "lucide-react"
++import { call } from "../lib/api"
++import { useT } from "../lib/i18n"
++import { Button } from "./ui/button"
++
++const labels = {
++  inspect: "Inspect original record", preview: "Preview first issue",
++  reserve: "Confirm and reserve", read: "Read sample card",
++  submit: "Submit once in simulation", lookup: "Look up original request",
++  readback: "Check sample readback",
++}
++type Action = keyof typeof labels
++const guidance = {
++  ready: "Check the room and stay before continuing.",
++  preview: "Review this first issue. Do not create another.",
++  reserved: "Reserved in the drill. Read the sample explicitly.",
++  read: "Sample read. The server will check the full authorization before submission.",
++  in_flight: "Result unknown. Check the original operation. Do not repeat.",
++  pending: "Result unknown. Check the original operation. Do not repeat.",
++  not_sent: "Not sent. The original record remains locked.",
++  written: "Sample write evidence received. Check the readback.",
++  sample_match: "Sample matched. No physical card was issued or verified.",
++  blocked: "Drill stopped. No further submission is allowed.",
++  closed: "Stay changed. The original operation is closed for review.",
++}
++type Phase = keyof typeof guidance
++const next: Partial<Record<Phase, Action>> = {
++  ready: "preview", preview: "reserve", reserved: "read", read: "submit",
++  in_flight: "lookup", pending: "lookup", written: "readback",
++}
++const outcomes: Partial<Record<Action, Phase[]>> = {
++  preview: ["preview"], reserve: ["reserved"], read: ["read"],
++  submit: ["in_flight", "pending", "not_sent", "written"],
++  lookup: ["pending", "not_sent", "written"], readback: ["sample_match"],
++}
++type View = {
++  simulation: true
++  reservation: string
++  operation: string
++  step_ref: string
++  state: Phase
++  room: string
++  start: string
++  end: string
++}
++
++function valid(view: View, name: string, action: Action, old: View | null) {
++  if (!view || view.simulation !== true || view.reservation !== name || view.room !== "101" ||
++      typeof view.state !== "string" || typeof view.operation !== "string" || typeof view.step_ref !== "string" ||
++      !Object.hasOwn(guidance, view.state) || !/^[a-f0-9]{32}$/.test(view.step_ref)) return false
++  if (view.operation !== "" && !/^SYN-[a-f0-9]{32}$/.test(view.operation)) return false
++  if (!view.operation && !(["ready", "blocked", "closed"] as Phase[]).includes(view.state)) return false
++  if (view.state === "ready" && view.operation !== "") return false
++  if (![view.start, view.end].every(s => typeof s === "string" &&
++      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?\+08:00$/.test(s)) ||
++      !(Date.parse(view.end) > Date.parse(view.start))) return false
++  if (old && ((old.operation && view.operation !== old.operation) || old.start !== view.start || old.end !== view.end)) return false
++  if (action === "inspect") return true
++  return old?.step_ref !== view.step_ref &&
++    (view.state === "blocked" || view.state === "closed" || outcomes[action]?.includes(view.state) === true)
++}
++
++// An opaque, local warning only. The server's committed claim remains the authority.
++// A disconnected client must not re-enable submit when a delayed POST has not arrived yet.
++function waiting(view: View) {
++  if (view.state !== "read") return false
++  try {
++    return window.localStorage.getItem("kamra.tx.drill:" + view.operation) !== null
++  } catch {
++    return true
++  }
++}
++
++export default function TongxinReview({ reservation }: { reservation: string }) {
++  const { t } = useT()
++  const [view, setView] = useState<View | null>(null)
++  const [agreed, setAgreed] = useState(false)
++  const [busy, setBusy] = useState(false)
++  const [uncertain, setUncertain] = useState(false)
++  const pending = useRef(false)
++  const generation = useRef(0)
++  const current = useRef<View | null>(null)
++  const active = useRef(true)
++  const version = generation.current
++  const action = !view || uncertain ? "inspect" : next[view.state]
++  const consent = action === "reserve" || action === "submit"
++  useEffect(() => {
++    active.current = true
++    return () => { active.current = false }
++  }, [])
++  async function perform() {
++    if (!action || (consent && !agreed) || !active.current || pending.current ||
++        version !== generation.current || current.current !== view) return
++    const request = ++generation.current
++    pending.current = true
++    setBusy(true)
++    setAgreed(false)
++    try {
++      if (action === "submit" && view) {
++        if (waiting(view)) { setUncertain(true); return }
++        window.localStorage.setItem("kamra.tx.drill:" + view.operation, "pending")
++        if (!waiting(view)) { setUncertain(true); return }
++      }
++      const result = await call<View>("kamra.tongxin_review.act", {
++        reservation, action, ...(action === "inspect" ? {} : {
++          operation: view?.operation, step_ref: view?.step_ref, confirmed: consent && agreed,
++        }),
++      })
++      if (!active.current || request !== generation.current) return
++      if (!valid(result, reservation, action, view)) {
++        setUncertain(true)
++        return
++      }
++      if (result.operation && ["written", "pending", "in_flight", "sample_match", "blocked", "not_sent", "closed"].includes(result.state)) {
++        try { window.localStorage.removeItem("kamra.tx.drill:" + result.operation) } catch { /* advisory only */ }
++      }
++      current.current = result
++      setView(result)
++      setUncertain(waiting(result))
++    } catch {
++      if (active.current && request === generation.current) setUncertain(true)
++    } finally {
++      if (active.current && request === generation.current) {
++        pending.current = false
++        setBusy(false)
++      }
++    }
++  }
++
++  const hold = uncertain || view?.state === "pending" || view?.state === "in_flight" ||
++    view?.state === "blocked" || view?.state === "closed" || view?.state === "not_sent"
++  return (
++    <section aria-label={t("Tongxin · offline drill")} aria-busy={busy} data-tx-drill={uncertain ? "uncertain" : view?.state ?? "idle"}
++      className="my-3 min-w-0 rounded-xl border border-zinc-200 bg-white p-4 text-sm text-zinc-900">
++      <div className="flex items-center gap-2 text-base font-semibold">
++        <FlaskConical aria-hidden className="size-4 text-brand-700" />{t("Tongxin · offline drill")}
++      </div>
++      <p className="mt-1 text-zinc-600">{t("Synthetic data only. No card will be written.")}</p>
++      {view && (
++        <div className="mt-3 space-y-1 rounded-lg bg-zinc-50 px-3 py-2 text-xs">
++          <p className="font-semibold">{t("Test room {number}", { number: view.room })}</p>
++          <p>{t("Valid from")} <time dateTime={view.start} className="inline-block max-w-full break-all tabular-nums">{view.start.replace("T", " ")}</time></p>
++          <p>{t("Valid until")} <time dateTime={view.end} className="inline-block max-w-full break-all tabular-nums">{view.end.replace("T", " ")}</time></p>
++          {view.operation && <p className="mt-2">{t("Simulation reference")}<span className="mt-0.5 block select-all break-all font-mono">{view.operation}</span></p>}
++        </div>
++      )}
++      {(uncertain || view) && (
++        <p role="status" className={"mt-3 flex items-start gap-2 leading-relaxed " + (hold ? "text-amber-900" : "text-zinc-800")}>
++          {hold && <LockKeyhole className="mt-0.5 size-4 shrink-0" aria-hidden />}
++          {uncertain ? t("Result unknown. Check the original operation. Do not repeat.") : view && t(guidance[view.state])}
++        </p>
++      )}
++      {consent && (
++        <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3 text-sm">
++          <input type="checkbox" className="size-5 shrink-0" checked={agreed}
++            disabled={busy} onChange={e => setAgreed(e.target.checked)} />
++          {action === "reserve"
++            ? t("I checked this stay and approve the simulated reservation.")
++            : t("I checked the sample and approve one simulated submission.")}
++        </label>
++      )}
++      {action && (
++        <Button type="button" className="mt-3 min-h-11 max-w-full whitespace-normal px-4"
++          data-tx-action={action} disabled={busy || (consent && !agreed)} onClick={perform}>
++          {busy ? t("Reading record…") : t(labels[action])}
++          <ChevronRight className="size-4 shrink-0" aria-hidden />
++        </Button>
++      )}
++    </section>
++  )
++}
+diff --git a/frontend/src/i18n/locales/zh-CN.json b/frontend/src/i18n/locales/zh-CN.json
+--- a/frontend/src/i18n/locales/zh-CN.json
++++ b/frontend/src/i18n/locales/zh-CN.json
+@@ -7974,5 +7974,30 @@
+   "Check-in does not confirm key issuance. Verify the key separately.": "办理入住后还需单独核实房卡。",
+   "Tongxin key issuance not verified. Check the original operation. Do not issue again.": "同欣房卡尚未核实。请查原操作，暂勿再次发卡。",
+   "{n} item left for after check-in.": "入住后还有 {n} 项待补。",
+-  "{n} items left for after check-in.": "入住后还有 {n} 项待补。"
++  "{n} items left for after check-in.": "入住后还有 {n} 项待补。",
++  "Tongxin · offline drill": "同欣房卡 · 离线演练",
++  "Synthetic data only. No card will be written.": "仅核对合成数据，不写入实体卡。",
++  "Inspect original record": "核对原记录",
++  "Preview first issue": "预览首发",
++  "Confirm and reserve": "确认并模拟预约",
++  "Read sample card": "模拟读卡",
++  "Submit once in simulation": "模拟提交一次",
++  "Look up original request": "查原请求",
++  "Check sample readback": "核对模拟读回",
++  "Check the room and stay before continuing.": "请先核对房间与在住时段。",
++  "Review this first issue. Do not create another.": "请核对本次首发，不要另建操作。",
++  "Reserved in the drill. Read the sample explicitly.": "模拟预约已登记，请手动发起模拟读卡。",
++  "Sample read. The server will check the full authorization before submission.": "已模拟读卡，提交前由服务端核对整卡授权范围。",
++  "Result unknown. Check the original operation. Do not repeat.": "结果待核。请查原操作，暂勿重复提交。",
++  "Not sent. The original record remains locked.": "模拟结果明确未发，原操作保持锁定。",
++  "Sample write evidence received. Check the readback.": "已取得模拟写入证据，仍需核对模拟读回。",
++  "Sample matched. No physical card was issued or verified.": "合成记录相符。未发放或核实实体卡。",
++  "Drill stopped. No further submission is allowed.": "演练已停止，不能再次提交。",
++  "Stay changed. The original operation is closed for review.": "住单已变更，原操作已冻结，需人工核对。",
++  "Simulation unavailable. Check the original operation. Do not repeat.": "演练不可用。请查原操作，暂勿重试。",
++  "I checked this stay and approve the simulated reservation.": "我已核对这笔住单，确认模拟预约。",
++  "I checked the sample and approve one simulated submission.": "我已核对模拟读卡结果，确认只模拟提交一次。",
++  "Simulation reference": "模拟操作号",
++  "Test room {number}": "测试房 {number}",
++  "Reading record…": "正在核对…"
+ }
+diff --git a/frontend/src/lib/api.ts b/frontend/src/lib/api.ts
+--- a/frontend/src/lib/api.ts
++++ b/frontend/src/lib/api.ts
+@@ -50,9 +50,12 @@
+ 
+ async function doFetch(path: string, init?: RequestInit, retried = false): Promise<any> { // eslint-disable-line @typescript-eslint/no-explicit-any -- whatever the method returns
+   const token = csrfToken()
++  const once = path === "/api/method/kamra.tongxin_review.act" ||
++    path === "/api/method/kamra.api.check_in" || path === "/api/method/kamra.checkin.issue_keys"
+   const request = () =>
+     fetch(path, {
+       ...init,
++      ...(once ? { redirect: "error" as const } : {}),
+       headers: {
+         "Content-Type": "application/json",
+         ...(token ? { "X-Frappe-CSRF-Token": token } : {}),
+@@ -64,6 +67,10 @@
+   try {
+     res = await request()
+   } catch {
++    if (once) {
++      window.dispatchEvent(new Event("kamra:offline"))
++      throw Object.assign(new Error(translate("Result unknown. Check the original operation. Do not repeat.")), { network: true })
++    }
+     // the request never left: wifi blip, server restarting. One quiet retry
+     // covers most of these without the user ever seeing an error.
+     await new Promise((r) => setTimeout(r, 800))
+@@ -84,7 +91,7 @@
+     // a stale CSRF token (a sign-in in another tab): take the current one
+     // and send it again once; no session left means sign in again
+     if (isCsrfError(res.status, body) && !retried) {
+-      if (await refreshCsrfToken()) return doFetch(path, init, true)
++      if (!once && await refreshCsrfToken()) return doFetch(path, init, true)
+       window.dispatchEvent(new Event("kamra:auth-error"))
+     }
+     // A 401/403 on anything other than the auth endpoints means the session may
+@@ -98,6 +105,9 @@
+       !path.includes("user.update_password")
+     ) {
+       window.dispatchEvent(new Event("kamra:auth-error"))
++    }
++    if (once && res.status >= 500) {
++      throw Object.assign(new Error(translate("Result unknown. Check the original operation. Do not repeat.")), { status: res.status })
+     }
+     throw httpError(res.status, body)
+   }
+@@ -369,6 +379,7 @@
+     if (store) offline.saveRead(store, cookieUser(), method, params, data.message, Date.now())
+     return data.message
+   } catch (e) {
++    if (method === "kamra.tongxin_review.act" || method === "kamra.api.check_in" || method === "kamra.checkin.issue_keys") throw e
+     // an outage (#228): the last copy of a read-only screen, or a safe
+     // write kept to send when the server is back. Everything else fails.
+     const store = offlineStore()
+@@ -2061,6 +2072,7 @@
+ export interface ReservationDetail {
+   /** Display-only hold. Never a grant to issue a key. */
+   tongxin_pending?: boolean
++  tongxin_review?: boolean
+   name: string
+   /** set when the stay is one room of a group booking */
+   group: { name: string; group_name: string; rooms: number; to_check_in: number } | null
+diff --git a/frontend/src/lib/rooms.ts b/frontend/src/lib/rooms.ts
+--- a/frontend/src/lib/rooms.ts
++++ b/frontend/src/lib/rooms.ts
+@@ -99,6 +99,7 @@
+   stay: {
+     name: string
+     tongxin_pending?: boolean
++    tongxin_review?: boolean
+     guest: string
+     guest_name: string
+     check_in_date: string
+diff --git a/frontend/src/screens/ReservationDetail.tsx b/frontend/src/screens/ReservationDetail.tsx
+--- a/frontend/src/screens/ReservationDetail.tsx
++++ b/frontend/src/screens/ReservationDetail.tsx
+@@ -44,6 +44,7 @@
+ import RoomChangeDialog from "../components/RoomChangeDialog"
+ import CheckOutDialog from "../components/CheckOutDialog"
+ import CheckInDialog from "../components/CheckInDialog"
++import TongxinReview from "../components/TongxinReview"
+ import StayInstructions from "../components/StayInstructions"
+ import StayRates from "../components/StayRates"
+ import ChangeGuestDialog from "../components/ChangeGuestDialog"
+@@ -370,6 +371,9 @@
+         {d.guest?.blacklisted === 1 && <Badge tone="rose">{translate("Blacklisted")}</Badge>}
+       </div>
+ 
++      {d.status === "Checked In" && d.name === name && !checkingIn && d.tongxin_pending === true && d.tongxin_review === true && (
++        <TongxinReview key={d.name} reservation={d.name} />
++      )}
+       {d.status === "Checked In" && d.tongxin_pending === true && (
+         <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+           {translate("Tongxin key issuance not verified. Check the original operation. Do not issue again.")}
+diff --git a/kamra/api.py b/kamra/api.py
+--- a/kamra/api.py
++++ b/kamra/api.py
+@@ -6139,6 +6139,7 @@
+ 	booker and the actions currently available. Powers the reservation drawer."""
+ 	from kamra.business_date import get_business_date
+ 	from kamra.checkin import uses_tongxin
++	from kamra.tongxin_review import available as drill_available
+ 	from kamra.kamra.doctype.reservation.reservation import uses_member_rooms
+ 	res = frappe.get_doc("Reservation", reservation)
+ 
+@@ -6295,6 +6296,8 @@
+ 		},
+ 		"checkin_backfill": _checkin_backfill(res),
+ 		"tongxin_pending": res.status == "Checked In" and uses_tongxin(res),
++		**({"tongxin_review": True} if res.status == "Checked In" and drill_available(res.name)
++		   and uses_tongxin(res) else {}),
+ 	}
+ 
+ 
+@@ -6492,8 +6495,9 @@
+ 		soft_pending,
+ 		uses_tongxin,
+ 	)
+-	if doc.status != "Confirmed" and uses_tongxin(doc):
+-		frappe.throw(_("Reopen the stay and check its status. Do not repeat check-in."))
++	if uses_tongxin(doc):
++		from kamra.tongxin_review import lock_arrival
++		lock_arrival(doc)
+ 	moved_from = None
+ 	audit_approver = None
+ 	if doc.status == "Confirmed":
+diff --git a/kamra/checkin.py b/kamra/checkin.py
+--- a/kamra/checkin.py
++++ b/kamra/checkin.py
+@@ -418,7 +418,8 @@
+ 
+ def _keys(res) -> dict:
+ 	if uses_tongxin(res):
+-		return {"count": cint(res.get("key_count")), "cards": "", "issued_by": None,
++		from kamra.tongxin_review import arrival_marker
++		return {"arrival_marker": arrival_marker(res.name), "count": cint(res.get("key_count")), "cards": "", "issued_by": None,
+ 		        "issued_at": None, "adapter": "tongxin", "adapter_label": "Tongxin", "manual": False}
+ 
+ 	from kamra.door_lock import get_adapter
+@@ -594,7 +595,8 @@
+ 	makes the keys the desk recorded in the Keys step. The manual adapter
+ 	needs nothing here (staff already encoded the cards)."""
+ 	if uses_tongxin(res):
+-		return _tongxin_hold()
++		from kamra.tongxin_review import available
++		return {**_tongxin_hold(), "tongxin_review": available(res.name)}
+ 	count = cint(res.get("key_count"))
+ 	if not count or not res.room:
+ 		return None
+diff --git a/kamra/hooks.py b/kamra/hooks.py
+--- a/kamra/hooks.py
++++ b/kamra/hooks.py
+@@ -460,8 +460,9 @@
+ 	              "kamra.notifications.on_reservation_update",
+ 	              "kamra.enquiries.on_reservation_change",
+ 	              # a stay arriving, leaving or moving reaches the room's phone (kamra.pbx)
+-	              "kamra.pbx.on_reservation_update"],
+-	"on_trash": "kamra.realtime.notify",
++	              "kamra.pbx.on_reservation_update",
++	              "kamra.tongxin_review.observe"],
++	"on_trash": ["kamra.realtime.notify", "kamra.tongxin_review.observe"],
+ }
+ 
+ # What moves availability or price queues an ARI change for the connections
+diff --git a/kamra/rooms.py b/kamra/rooms.py
+--- a/kamra/rooms.py
++++ b/kamra/rooms.py
+@@ -216,7 +216,10 @@
+ 	if stay:
+ 		if can["desk"]:
+ 			from kamra.checkin import uses_tongxin
++			from kamra.tongxin_review import available
+ 			stay["tongxin_pending"] = uses_tongxin(r)
++			if stay["tongxin_pending"] and available(stay.name):
++				stay["tongxin_review"] = True
+ 		stay["check_in_date"] = str(stay.check_in_date)
+ 		stay["check_out_date"] = str(stay.check_out_date)
+ 		stay["departing_today"] = getdate(stay.check_out_date) <= today
+diff --git a/kamra/scripts/eval_harness.py b/kamra/scripts/eval_harness.py
+--- a/kamra/scripts/eval_harness.py
++++ b/kamra/scripts/eval_harness.py
+@@ -10164,7 +10164,7 @@
+ 	request = door_lock.KeyRequest(
+ 		property="SYN-P", reservation="SYN-R", room="SYN-ROOM", room_number="101",
+ 		valid_from="2026-12-28 15:00:00", valid_to="2026-12-29 11:00:00")
+-	res = frappe._dict(property=request.property, room=request.room, key_count=1)
++	res = frappe._dict(name=request.reservation, property=request.property, room=request.room, key_count=1)
+ 	assert not adapter.health(request.property)["ok"]
+ 	assert not adapter.issue_key(request).ok
+ 	assert not adapter.supports_revoke and not adapter.revoke_keys("SYN-P", "SYN-R", "SYN-ROOM").ok
+@@ -10181,6 +10181,10 @@
+ 	step = sop.evaluate_checkin_step({"step_key": "keys"}, {
+ 		"keys": keys, "records": {"keys": {"state": "done"}}})
+ 	assert step["state"] != "done" and not step["facts_ok"]
++	from kamra import tongxin_review
++	with patch.object(tongxin_review, "_config", return_value=None):
++		assert not tongxin_review.available(res.name)
++	assert not hasattr(tongxin_review, "issue_key")
+ 
+ 
+ @check("guided check-in: who assigned the room, issued keys and did each step is recorded (and a later move too)")
+diff --git a/kamra/tongxin_drill.py b/kamra/tongxin_drill.py
+new file mode 100644
+--- /dev/null
++++ b/kamra/tongxin_drill.py
+@@ -0,0 +1,347 @@
++"""Single synthetic first-issue drill. No devices, SDK, external imports or production writer."""
++from __future__ import annotations
++
++from contextlib import contextmanager
++from dataclasses import asdict, dataclass
++from datetime import datetime, timedelta
++import json
++from pathlib import Path
++import sqlite3
++from uuid import uuid4
++
++ACTIONS = {
++    "ready": "preview", "preview": "reserve", "reserved": "read",
++    "read": "submit", "in_flight": "lookup", "pending": "lookup", "written": "readback",
++}
++CONFIRM = {"reserve", "submit"}
++SCENARIOS = frozenset({
++    "match", "denied", "offline", "no_scope", "empty_scope", "not_sent", "accepted", "timeout",
++    "timeout_then_written", "wrong_room", "wrong_card", "wrong_start", "wrong_end", "wrong_op",
++    "wrong_request", "wrong_write", "unrelated_result", "missing_evidence", "readback_timeout",
++    "no_login", "expired", "no_reservation", "changed_binding", "no_card", "no_proof",
++})
++WINDOW = 120
++
++
++class Stopped(Exception):
++    """Deliberately no identifiers or upstream error text in the response."""
++
++
++def ensure(condition):
++    if not condition:
++        raise Stopped()
++
++
++def _new():
++    return uuid4().hex
++
++
++def _pack(value):
++    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
++
++
++@dataclass(frozen=True)
++class Visit:
++    scope: str
++    start: str
++    end: str
++    room: str
++    zone: str
++
++    def valid(self, now):
++        try:
++            begin, finish = datetime.fromisoformat(self.start), datetime.fromisoformat(self.end)
++            return (self.zone == "Asia/Shanghai" and self.room == "101" and bool(self.scope)
++                    and all(d.utcoffset() == timedelta(hours=8) for d in (begin, finish, now))
++                    and begin <= now < finish)
++        except (ValueError, TypeError, AttributeError):
++            return False
++
++
++@dataclass(frozen=True)
++class Context:
++    visit: Visit
++    employee: str
++    session: str
++    case: str
++    now: datetime
++
++
++class SampleHost:
++    """Only synthetic observations. The simulated card is persisted apart from browser requests."""
++
++    def __init__(self, case):
++        ensure(case in SCENARIOS)
++        self.case = case
++
++    def binding(self, current, step):
++        if self.case in {"offline", "no_login", "expired", "denied", "no_proof"}:
++            return None
++        changed = self.case == "changed_binding" and step in {"submit", "dispatch", "readback"}
++        return {"employee": current.employee, "session": current.session,
++                "login": "SYN-LOGIN", "issuer": "SYN-CHANGED" if changed else "SYN-ISSUER",
++                "lock": "SYN-101", "online": True, "permitted": True, "automatic_actions_off": True}
++
++    def reserve(self, op):
++        if self.case == "no_reservation":
++            return None
++        return {"operation": op, "reservation_ref": _new()}
++
++    def read(self, op, reservation_ref):
++        if self.case == "no_card":
++            return None
++        return {"operation": op, "reservation_ref": reservation_ref, "read_ref": _new(),
++                "card_ref": "SYN-CARD-A"}
++
++    def scope(self, op, read):
++        if self.case == "no_scope":
++            return None
++        if self.case == "empty_scope":
++            return {}
++        return {"operation": op, "read_ref": read["read_ref"], "card_ref": read["card_ref"],
++                "whole_card_allowed": True}
++
++    def submit(self, db, item):
++        # This fake runs only after a committed claim and has no path to a device.
++        op, request = item["op"], item["request"]
++        if self.case in {"timeout", "accepted", "not_sent"}:
++            return self.lookup(db, item)
++        visit = item["visit"]
++        db.execute("INSERT INTO synthetic_card VALUES (?,?,?,?,?,?,?)", (
++            op, request, _new(), item["read"]["card_ref"], visit["room"], visit["start"], visit["end"]))
++        if self.case == "timeout_then_written":
++            return None
++        return self.lookup(db, item)
++
++    def lookup(self, db, item):
++        op, request = item["op"], item["request"]
++        data = db.execute("SELECT * FROM synthetic_card WHERE op=? AND request=?", (op, request)).fetchone()
++        if not data:
++            return {"op": op, "request": request,
++                    "outcome": self.case if self.case in {"not_sent", "accepted"} else "unknown"}
++        return {"op": "SYN-OTHER" if self.case == "unrelated_result" else op, "request": request,
++                "outcome": "written", "card": data["card"],
++                "evidence": None if self.case == "missing_evidence" else data["evidence"]}
++
++    def readback(self, db, item):
++        found = db.execute("SELECT * FROM synthetic_card WHERE op=?", (item["op"],)).fetchone()
++        if not found or self.case == "readback_timeout":
++            return None
++        data = dict(found)
++        for key in ("room", "card", "start", "end", "op", "request", "evidence"):
++            if self.case == "wrong_" + ("write" if key == "evidence" else key):
++                data[key] = "SYN-MISMATCH"
++        return data
++
++
++class Desk:
++    """One explicitly provisioned, private test ledger. Missing files are never recreated by a request."""
++
++    def __init__(self, path, case):
++        self.path = Path(path).resolve()
++        self.host = SampleHost(case)
++
++    def provision(self, scope):
++        ensure(scope and not self.path.exists())
++        # Exclusive creation only. A partially initialized file must stop the drill.
++        with self.path.open("xb"):
++            pass
++        with self._db(write=True) as db:
++            db.execute("CREATE TABLE slot (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)")
++            db.execute("CREATE TABLE audit (n INTEGER PRIMARY KEY, moment TEXT, op TEXT, actor TEXT,"
++                       " event TEXT NOT NULL, phase TEXT NOT NULL)")
++            db.execute("CREATE UNIQUE INDEX one_claim ON audit(op) WHERE event='claim'")
++            db.execute("CREATE UNIQUE INDEX one_submit ON audit(op) WHERE event='submit'")
++            db.execute("CREATE TABLE synthetic_card (op TEXT PRIMARY KEY, request TEXT UNIQUE,"
++                       " evidence TEXT UNIQUE, card TEXT, room TEXT, start TEXT, end TEXT)")
++            item = {"phase": "armed", "scope": scope, "case": self.host.case, "op": "", "step_ref": "",
++                    "actor": "", "visit": None}
++            db.execute("INSERT INTO slot VALUES (1,?)", (_pack(item),))
++            self._audit(db, item, "armed")
++
++    @contextmanager
++    def _db(self, write=False):
++        ensure(self.path.is_file())
++        db = sqlite3.connect(self.path.as_uri() + ("?mode=rw" if write else "?mode=ro"),
++                             uri=True, timeout=5, isolation_level=None)
++        try:
++            db.row_factory = sqlite3.Row
++            if write:
++                db.execute("PRAGMA synchronous=FULL")
++            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
++            yield db
++            db.commit()
++        except BaseException:
++            db.rollback()
++            raise
++        finally:
++            db.close()
++
++    def _slot(self, db):
++        data = json.loads(db.execute("SELECT data FROM slot WHERE id=1").fetchone()["data"])
++        ensure(data.get("case") == self.host.case)
++        return data
++
++    @staticmethod
++    def _audit(db, item, event):
++        db.execute("INSERT INTO audit(moment,op,actor,event,phase) VALUES (datetime('now'),?,?,?,?)",
++                   (item["op"], item["actor"], event, item["phase"]))
++
++    def _advance(self, db, item, phase, event):
++        item.update(phase=phase, step_ref=_new())
++        db.execute("UPDATE slot SET data=? WHERE id=1", (_pack(item),))
++        self._audit(db, item, event)
++        return self._view(item)
++
++    @staticmethod
++    def _view(item):
++        phase = item["phase"]
++        visit = item["visit"] or {}
++        return {"simulation": True, "state": phase, "operation": item["op"], "step_ref": item["step_ref"],
++                "room": visit.get("room"), "start": visit.get("start"), "end": visit.get("end")}
++
++    def transition(self, visit, entered):
++        # Only the server's committed Confirmed -> Checked In transition can arm the first preview.
++        with self._db(write=True) as db:
++            item = self._slot(db)
++            if (entered is True and item["phase"] == "armed" and isinstance(visit, Visit)
++                    and item["scope"] == visit.scope):
++                item.update(visit=asdict(visit), occurrence=_new())
++                return self._advance(db, item, "ready", "arrival")
++            return self._advance(db, item, "closed", "stay_changed")
++
++    def _same(self, item, ctx):
++        return (ctx.case == item["case"] and ctx.visit.scope == item["scope"]
++                and ctx.visit.valid(ctx.now) and item["visit"] == asdict(ctx.visit)
++                and ctx.session and ctx.employee and
++                (not item["actor"] or (item["actor"] == ctx.employee and item["session"] == ctx.session)))
++
++    def _current(self, item, ctx, action):
++        if not self._same(item, ctx):
++            return False
++        binding = self.host.binding(ctx, action)
++        if (not isinstance(binding, dict) or binding.get("online") is not True
++                or binding.get("permitted") is not True or binding.get("automatic_actions_off") is not True
++                or binding.get("employee") != ctx.employee or binding.get("session") != ctx.session
++                or not all(binding.get(k) for k in ("login", "issuer", "lock"))):
++            return False
++        if action == "preview":
++            item.update(binding=binding, actor=ctx.employee, session=ctx.session,
++                        valid_until=(ctx.now + timedelta(seconds=WINDOW)).isoformat(),
++                        observed=ctx.now.isoformat())
++            return True
++        # Expired write consent never authorizes another dispatch. A separately requested,
++        # read-only reconciliation uses a fresh positive observation of the same binding.
++        return (item.get("binding") == binding and datetime.fromisoformat(item["observed"]) <= ctx.now
++                and (action in {"lookup", "readback", "receipt"} or
++                     ctx.now < datetime.fromisoformat(item["valid_until"])))
++
++    def inspect(self, ctx):
++        # Opening a page is read only. It cannot renew the lease or allocate another operation.
++        with self._db() as db:
++            item = self._slot(db)
++            ensure(self._same(item, ctx))
++            result = self._view(item)
++            if item["phase"] in {"preview", "reserved", "read"}:
++                if not self._current(item, ctx, ACTIONS[item["phase"]]):
++                    result["state"] = "blocked"
++            return result
++
++    def _receipt(self, db, item, result):
++        if result is None:
++            return self._advance(db, item, "pending", "no_receipt")
++        if not isinstance(result, dict) or result.get("op") != item["op"] or result.get("request") != item["request"]:
++            return self._advance(db, item, "blocked", "unrelated_result")
++        if result.get("outcome") == "not_sent":
++            return self._advance(db, item, "not_sent", "confirmed_not_sent")
++        if result.get("outcome") != "written":
++            return self._advance(db, item, "pending", "not_final")
++        if (not isinstance(result.get("evidence"), str) or not result["evidence"].strip()
++                or result.get("card") != item["read"]["card_ref"]):
++            return self._advance(db, item, "blocked", "missing_evidence")
++        item["evidence"] = result["evidence"]
++        return self._advance(db, item, "written", "sample_written")
++
++    def _scope(self, item):
++        proof = self.host.scope(item["op"], item["read"])
++        return (isinstance(proof, dict) and proof.get("whole_card_allowed") is True
++                and proof.get("operation") == item["op"]
++                and proof.get("card_ref") == item["read"]["card_ref"]
++                and proof.get("read_ref") == item["read"]["read_ref"])
++
++    def perform(self, context, action, operation="", step_ref="", confirmed=False):
++        # context() reads the authorized, current server state. Browser payload never supplies proof.
++        ensure(type(confirmed) is bool and isinstance(action, str)
++               and isinstance(operation, str) and isinstance(step_ref, str))
++        if action == "inspect":
++            ensure(not confirmed and not step_ref and not operation)
++            return self.inspect(context())
++        ensure(action in ACTIONS.values() and confirmed == (action in CONFIRM))
++        ctx = context()
++        with self._db(write=True) as db:
++            item = self._slot(db)
++            ensure(self._same(item, ctx))
++            ensure(item["op"] == operation and item["step_ref"] == step_ref and step_ref)
++            ensure(ACTIONS.get(item["phase"]) == action)
++            if not self._current(item, ctx, action):
++                # Preserve previously observed results if the reader is no longer authorized.
++                ensure(action not in {"lookup", "readback"})
++                return self._advance(db, item, "blocked", "evidence_unavailable")
++            if action == "preview":
++                item["op"] = "SYN-" + _new()
++                return self._advance(db, item, "preview", "preview")
++            if action == "reserve":
++                self._audit(db, item, "confirmed")
++                reply = self.host.reserve(operation)
++                if (not isinstance(reply, dict) or reply.get("operation") != operation
++                        or not isinstance(reply.get("reservation_ref"), str) or not reply["reservation_ref"].strip()):
++                    return self._advance(db, item, "blocked", "reservation_failed")
++                item["reservation"] = reply["reservation_ref"]
++                return self._advance(db, item, "reserved", "reserve")
++            if action == "read":
++                read = self.host.read(operation, item["reservation"])
++                if (not isinstance(read, dict) or read.get("operation") != operation
++                        or read.get("reservation_ref") != item["reservation"]
++                        or not all(isinstance(read.get(key), str) and read[key].strip()
++                                   for key in ("read_ref", "card_ref"))):
++                    return self._advance(db, item, "blocked", "read_failed")
++                item["read"] = read
++                return self._advance(db, item, "read", "read")
++            if action == "lookup":
++                self._audit(db, item, "lookup")
++                return self._receipt(db, item, self.host.lookup(db, item))
++            if action == "readback":
++                result = self.host.readback(db, item)
++                expected = {"op": operation, "request": item["request"], "card": item["read"]["card_ref"],
++                            "evidence": item["evidence"], "room": ctx.visit.room,
++                            "start": ctx.visit.start, "end": ctx.visit.end}
++                self._audit(db, item, "readback")
++                if not isinstance(result, dict) or any(result.get(k) != v for k, v in expected.items()):
++                    return self._advance(db, item, "blocked", "readback_unproven")
++                return self._advance(db, item, "sample_match", "readback_match")
++            ensure(action == "submit")
++            if not self._scope(item):
++                return self._advance(db, item, "blocked", "scope_refused")
++            item["request"] = _new()
++            self._advance(db, item, "in_flight", "claim")
++            claim = item["step_ref"]
++
++        # If this process stops now, inspect/lookup is the only route forward. Never auto-reclaim.
++        current = context()
++        with self._db(write=True) as db:
++            item = self._slot(db)
++            ensure(item["phase"] == "in_flight" and item["step_ref"] == claim and item["op"] == operation)
++            if not self._current(item, current, "dispatch") or not self._scope(item):
++                return self._advance(db, item, "blocked", "final_check_failed")
++            self._audit(db, item, "submit")
++            result = self.host.submit(db, item)
++        # Commit the simulated host observation before acknowledging it to the application.
++        # Failure of the last permission check leaves the claim in place for reconciliation.
++        current = context()
++        with self._db(write=True) as db:
++            item = self._slot(db)
++            if item["phase"] != "in_flight" or item["step_ref"] != claim:
++                ensure(self._same(item, current))
++                return self._view(item)
++            ensure(self._current(item, current, "receipt"))
++            return self._receipt(db, item, result)
+diff --git a/kamra/tongxin_review.py b/kamra/tongxin_review.py
+new file mode 100644
+--- /dev/null
++++ b/kamra/tongxin_review.py
+@@ -0,0 +1,188 @@
++"""Frappe gateway for the explicitly provisioned, isolated 101 drill. No real connector."""
++from __future__ import annotations
++
++from datetime import datetime, time, timedelta, timezone
++from hashlib import sha256
++import json
++import re
++from pathlib import Path
++import sqlite3
++
++import frappe
++from frappe import _
++from frappe.utils import now_datetime
++
++from kamra.authz import assert_property_access, is_agent_identity, require_perm
++from kamra.settings import get_setting
++from kamra.tongxin_drill import Context, Desk, SCENARIOS, Stopped, Visit, ensure
++
++ZONE = "Asia/Shanghai"
++OFFSET = timezone(timedelta(hours=8))
++
++
++def _ref(*values):
++    return sha256(json.dumps(values, ensure_ascii=True).encode("ascii")).hexdigest()
++
++
++def _config():
++    cfg = frappe.conf.get("kamra_tongxin_drill")
++    if (not isinstance(cfg, dict) or cfg.get("mode") != "isolated-synthetic-101"
++            or cfg.get("site") != frappe.local.site or not isinstance(cfg.get("case"), str)
++            or cfg["case"] not in SCENARIOS):
++        return None
++    keys = ("site", "property", "reservation", "room", "staff")
++    if not all(isinstance(cfg.get(k), str) and 0 < len(cfg[k]) <= 140 for k in keys):
++        return None
++    return cfg
++
++
++def _staff(cfg):
++    return (frappe.session.user not in ("", "Guest", "Administrator")
++            and cfg["staff"] == frappe.session.user and not is_agent_identity()
++            and not getattr(frappe.flags, "kamra_agent_call", False)
++            and all(frappe.has_permission("Reservation", action, ignore_share_permissions=True)
++                    for action in ("check_in_out", "guided_check_in")))
++
++
++def available(reservation):
++    cfg = _config()
++    return bool(cfg and cfg["reservation"] == reservation and _staff(cfg) and _desk(cfg).path.is_file())
++
++
++def arrival_marker(reservation):
++    """A browser hold scoped to the one disposable stay. It is never an authorization."""
++    cfg = _config()
++    if not (cfg and available(reservation)):
++        return None
++    return _ref("arrival", _scope(cfg))
++
++
++def lock_arrival(doc):
++    """Require the current committed stay, even if two desk windows read Confirmed."""
++    locked = frappe.db.get_value("Reservation", doc.name, ["status", "property", "room"],
++                                 as_dict=True, for_update=True)
++    if (not locked or locked.status != "Confirmed" or locked.status != doc.status
++            or locked.property != doc.property or locked.room != doc.room):
++        frappe.throw(_("Reopen the stay and check its status. Do not repeat check-in."))
++
++
++def _scope(cfg):
++    return _ref(cfg["site"], cfg["property"], cfg["reservation"], cfg["room"])
++
++
++def _desk(cfg):
++    # Dedicated to one fictional stay on one disposable site. No URL or caller-selected path.
++    name = "tongxin-review-" + _ref(cfg["site"], cfg["reservation"]) + ".sqlite3"
++    path = Path(frappe.get_site_path("private", name))
++    ensure(not path.is_symlink())
++    return Desk(path, cfg["case"])
++
++
++def _local(value):
++    if not isinstance(value, datetime):
++        value = datetime.fromisoformat(str(value))
++    if value.tzinfo is None:
++        value = value.replace(tzinfo=OFFSET)
++    ensure(value.utcoffset() == timedelta(hours=8))
++    return value
++
++
++def _records(cfg):
++    prop, res, room = cfg["property"], cfg["reservation"], cfg["room"]
++    assert_property_access(prop)
++    r = frappe.db.get_value("Reservation", res,
++            ["property", "name", "room", "status", "checked_in_at", "check_in_date",
++             "check_out_date", "is_day_use"], as_dict=True, for_update=True)
++    ensure(r and r.name == res and r.property == prop and r.room == room and not r.is_day_use)
++    unit = frappe.db.get_value("Room", room, ["property", "name", "room_number", "occupancy_status"],
++                               as_dict=True, for_update=True)
++    ensure(unit and unit.name == room and unit.property == prop and str(unit.room_number) == "101")
++    ensure(frappe.db.get_single_value("System Settings", "time_zone") == ZONE)
++    ensure(get_setting(prop, "timezone") == ZONE)
++    ensure(get_setting(prop, "door_lock_adapter", "manual") == "tongxin")
++    return r, unit
++
++
++def _snapshot(cfg, reservation):
++    # All evidence comes from the server. No caller-supplied card, times, actor or equipment.
++    ensure(cfg == _config() and cfg["reservation"] == reservation and _staff(cfg))
++    person = frappe.session.user
++    sid = getattr(frappe.session, "sid", None)
++    ensure(isinstance(sid, str) and sid not in {"", "Guest", person})
++    ensure(frappe.db.get_value("User", person, "enabled") == 1)
++    r, room = _records(cfg)
++    ensure(r.status == "Checked In" and room.occupancy_status == "Occupied")
++    occupants = frappe.get_all("Reservation", filters={"room": r.room, "status": "Checked In"},
++                               pluck="name", limit=2)
++    ensure(occupants == [reservation])
++    visit = _visit(cfg, r)
++    now = _local(now_datetime())
++    ensure(visit.valid(now))
++    return Context(visit, _ref(cfg["site"], person), _ref(cfg["site"], person, sid), cfg["case"], now)
++
++
++def _visit(cfg, r):
++    ensure(r.property == cfg["property"] and r.room == cfg["room"] and r.name == cfg["reservation"])
++    start = _local(r.checked_in_at)
++    ensure(str(start.date()) == str(r.check_in_date))
++    # Settings can fall back to a default when storage is unavailable. Require a real,
++    # explicit hotel clock for this test, including agreement at minute precision.
++    data = frappe.db.get_value("Property", r.property, ["timezone", "checkout_time"], as_dict=True)
++    ensure(data and data.timezone == ZONE and data.checkout_time is not None)
++    def hotel_clock(value):
++        raw = str(value)
++        ensure(re.fullmatch(r"[0-9]{1,2}:[0-9]{2}(:00)?", raw))
++        return time.fromisoformat(raw.zfill(8) if raw.count(":") == 2 else raw.zfill(5))
++    clock = hotel_clock(data.checkout_time)
++    ensure(clock == hotel_clock(get_setting(r.property, "checkout_time")))
++    end = datetime.combine(datetime.fromisoformat(str(r.check_out_date)).date(), clock, tzinfo=OFFSET)
++    return Visit(_scope(cfg), start.isoformat(), end.isoformat(), "101", ZONE)
++
++
++def provision():
++    """Operator-only local test console helper, never whitelisted. An existing ledger is refused."""
++    cfg = _config()
++    ensure(cfg and frappe.session.user == "Administrator")
++    r, room = _records(cfg)
++    ensure(r.status == "Confirmed" and not r.checked_in_at and room.occupancy_status == "Vacant")
++    _desk(cfg).provision(_scope(cfg))
++    return {"simulation": True, "armed": True}
++
++
++def observe(doc, method=None):
++    """Reservation hook. Record only after PMS commit. Rollbacks never activate a preview."""
++    cfg = _config()
++    if not cfg or doc.name != cfg["reservation"]:
++        return
++    prev = doc.get_doc_before_save() if method != "on_trash" else None
++    fields = ("property", "room", "status", "check_in_date", "check_out_date", "checked_in_at")
++    if prev and all(str(prev.get(k)) == str(doc.get(k)) for k in (*fields, "is_day_use")):
++        return
++    if method != "on_trash" and doc.status != "Checked In" and (not prev or prev.status != "Checked In"):
++        return
++    desk = _desk(cfg)
++    if not desk.path.is_file():
++        return
++    visit = None
++    if (method != "on_trash" and prev and prev.status == "Confirmed" and doc.status == "Checked In"
++            and prev.property == cfg["property"] and prev.room == cfg["room"] and not doc.get("is_day_use")):
++        try:
++            visit = _visit(cfg, doc)
++        except (Stopped, ValueError, TypeError, AttributeError):
++            pass
++    frappe.db.after_commit.add(lambda: desk.transition(visit, visit is not None))
++
++
++@frappe.whitelist(methods=["POST"])
++@require_perm("Reservation", "guided_check_in")
++@require_perm("Reservation", "check_in_out")
++def act(reservation: str, action: str, operation: str = "", step_ref: str = "", confirmed=False):
++    """One explicit staff action against the test ledger. Data never confers physical success."""
++    try:
++        cfg = _config()
++        ensure(cfg and reservation == cfg["reservation"])
++        result = _desk(cfg).perform(lambda: _snapshot(cfg, reservation), action, operation, step_ref, confirmed)
++        return {**result, "reservation": reservation}
++    except (Stopped, sqlite3.Error, OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
++        frappe.throw(_("Simulation unavailable. Check the original operation. Do not repeat."),
++                     frappe.PermissionError)

@@ -1,0 +1,27 @@
+{
+  "source": "544671fbd503d069fd08c5baf1e232f7b426cc63",
+  "baseReview": "3f708d6c90ba706543602d53cabc962716314958",
+  "parentPatchSha256": "c1c654deafa6cfbcd80633e951ac9fdd6d42b50bafa8b616453198c89ccdb69f",
+  "patchSha256": "69454a03eef2ccc7133e882816bea9723bfbfce0b125819ab4c4a26d78451f1f",
+  "incrementalPaths": [
+    "frontend/src/components/CheckInDialog.tsx",
+    "frontend/src/components/RoomDrawer.tsx",
+    "frontend/src/components/TongxinReview.tsx",
+    "frontend/src/i18n/locales/zh-CN.json",
+    "frontend/src/lib/api.ts",
+    "frontend/src/lib/rooms.ts",
+    "frontend/src/screens/ReservationDetail.tsx",
+    "kamra/api.py",
+    "kamra/checkin.py",
+    "kamra/hooks.py",
+    "kamra/rooms.py",
+    "kamra/scripts/eval_harness.py",
+    "kamra/tongxin_drill.py",
+    "kamra/tongxin_review.py"
+  ],
+  "new": [
+    "frontend/src/components/TongxinReview.tsx",
+    "kamra/tongxin_drill.py",
+    "kamra/tongxin_review.py"
+  ]
+}

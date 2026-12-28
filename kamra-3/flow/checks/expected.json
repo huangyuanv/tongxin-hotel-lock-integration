@@ -1,0 +1,87 @@
+{
+  "version": "544671fbd503d069fd08c5baf1e232f7b426cc63",
+  "inputs": 34,
+  "incremental": 14,
+  "combined": 17,
+  "rollback": 34,
+  "mockedHarness": {
+    "checks": 1,
+    "mockedHost": true,
+    "deviceRequests": 0
+  },
+  "checks": {
+    "contexts": 41,
+    "binding": 42,
+    "scope": 8,
+    "rejected": 43,
+    "crash": 2,
+    "races": 5,
+    "lifecycle": 28
+  },
+  "crash": [
+    {
+      "exitAfter": "claim",
+      "claims": 1,
+      "submits": 0,
+      "lookups": 1,
+      "last": "pending"
+    },
+    {
+      "exitAfter": "evidence",
+      "claims": 1,
+      "submits": 1,
+      "lookups": 1,
+      "last": "sample_match"
+    }
+  ],
+  "races": [
+    {
+      "action": "preview",
+      "requests": 8,
+      "accepted": 1,
+      "refused": 7
+    },
+    {
+      "action": "reserve",
+      "requests": 8,
+      "accepted": 1,
+      "refused": 7
+    },
+    {
+      "action": "read",
+      "requests": 8,
+      "accepted": 1,
+      "refused": 7
+    },
+    {
+      "action": "submit",
+      "requests": 8,
+      "accepted": 1,
+      "refused": 7
+    },
+    {
+      "action": "readback",
+      "requests": 8,
+      "accepted": 1,
+      "refused": 7
+    }
+  ],
+  "scenarios": {
+    "prior": {
+      "caseCount": 6,
+      "perCaseSubmitMax": 0,
+      "hostSubmissions": 0,
+      "arrivalsRequested": 10,
+      "syntheticReadbacksMatched": 0
+    },
+    "flow": {
+      "caseCount": 110,
+      "perCaseSubmitMax": 1,
+      "hostSubmissions": 66,
+      "arrivalsRequested": 110,
+      "syntheticReadbacksMatched": 36
+    }
+  },
+  "hardware": "no physical interface",
+  "runtime": "synthetic PMS storage and identities, real local SQLite"
+}
