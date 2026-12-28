@@ -161,11 +161,19 @@ for(const k of ['late','pre','commit','post','lost','valid','drift']){
  assert.equal(result.phase==='prepared',k==='valid')
  if(k==='valid'){
  const source=client.slice(client.indexOf('async function 同欣单房准备()'),client.indexOf('async function 同欣单房证据确认()'))
+ // The isolated fragment runs without product-login.js. Supply the same limited
+ // scope for both rendering and the read-only preflight, never a grant.
+ const scope=client.slice(client.indexOf("let 同欣入口="),client.indexOf("function checkin(id)"))+`
+ const sessionEpoch52=Symbol(),snapshot={ready:true,frontdeskMode:'preview-only',bindingOnly:true}
+ 同欣入口=同欣入口判定(snapshot)
+ const fetch=async path=>{if(path!=='/api/product/readiness')throw Error('unexpected path');return {status:200,json:async()=>snapshot}}
+ `
  for(const scene of ['checkin','room']){
  const body={}
  const active=Function('api','body','scene','target',`let busy=false,auth={},发卡={roomId:176,roomNo:'101',预期入住:'fixture',预期版本:1,预期离店:target,目标:target,场景:scene}
  const roomReviewPending=new Set(),发卡有效=()=>true,同欣单房当前=()=>true,锁对话=()=>{},解锁对话=()=>{},绘制发卡=()=>{},document={getElementById:()=>body},卡路径=()=>'/api/hotels/53/room-card'
  globalThis.当前卡务厂商='tongxin'
+ ${scope}
  ${client.match(/function 卡时刻.*$/m)[0]}
  ${client.match(/function 同欣有效期限.*$/m)[0]}
  ${client.match(/function distinctPreviewRef.*$/m)[0]}
@@ -173,6 +181,7 @@ for(const k of ['late','pre','commit','post','lost','valid','drift']){
  return 同欣单房准备().then(()=>发卡)`)
  const before=count;const card=await active(run,body,scene,row.expires_at);assert.equal(count-before,1)
   const render=Function('发卡','体',`const esc=String,时刻=String,busy=false,document={getElementById:()=>null},同欣结算挂载=()=>{},同欣客卡状态挂载=()=>{}
+ ${scope}
  ${client.slice(client.indexOf('function 同欣有效期限('),client.indexOf('function distinctPreviewRef('))}
  绘制同欣发卡(体)`)
  card.结果=new Map()

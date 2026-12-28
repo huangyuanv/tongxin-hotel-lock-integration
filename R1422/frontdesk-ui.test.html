@@ -68,6 +68,11 @@ window.addEventListener('error',e=>{document.getElementById('testReport').textCo
    const disabled=mode==='public'||mode==='preview'
    const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}})
    window.fetch=async(path,options)=>{
+    // Exercise the inner business UI. "public" deliberately returns a later
+    // route refusal even though the initial display snapshot allowed the form.
+    if(path==='/api/product/readiness')return reply({ready:true,frontdeskMode:'business',bindingOnly:false,
+     hostConfigured:true,physicalExecutionConfigured:true,cardExecutionEnabled:true,automaticCardActions:false,
+     manufacturerAuthenticated:true,hardwareConnectionVerified:true,reservationGate:true,writeScopeGate:true,prewriteBlock:null})
     ensure(path.startsWith('/api/hotels/53/'),'意外路径')
     const key=path.split('/').at(-1),body=options.body&&JSON.parse(options.body)
     // Room board refresh also fetches the read-only review list, outside this operation.
@@ -128,6 +133,7 @@ window.addEventListener('error',e=>{document.getElementById('testReport').textCo
      endTime:Date.parse(end)/1000+(mode==='badEnd'?1:0),operationCloseEligible:mode!=='noClosure'})
     throw Error('未预期的请求 '+key)
    }
+   同欣入口=同欣入口判定(await (await fetch('/api/product/readiness')).json())
    renderRooms()
    document.querySelector(entry==='room'?'[data-db-issue]':'[data-db-checkin]').click()
    if(entry==='checkin'){
@@ -180,7 +186,7 @@ window.addEventListener('error',e=>{document.getElementById('testReport').textCo
     ]){
      const el=$(action)
      ensure(el&&el.disabled,'缺少独立确认 '+action+' '+panel().slice(-95))
-     click(consent);ensure(!el.disabled,'勾选后仍禁用 '+action)
+     click(consent);await settle();ensure(!el.disabled,'勾选后仍禁用 '+action)
      el.click();el.click();await settle()
      ensure(seen.at(-1)===key&&seen.filter(x=>x===key).length===1,'调用顺序或次数不对 '+key)
      if(mode==='lostConfirm'&&key==='evidence-confirm'){

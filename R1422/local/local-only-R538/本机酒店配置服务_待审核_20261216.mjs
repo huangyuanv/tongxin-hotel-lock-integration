@@ -15,7 +15,17 @@ export function createOriginalProductServer({catalog,port=41921,now,readonlyRunn
   if(req.method!=='GET'&&req.method!=='HEAD')return send(405,{error:'read-only-integration'});
   try{
    if(req.url==='/api/tongxin/rooms')return send(200,await query.listRooms());
-   if(req.url==='/api/product/readiness')return send(200,businessReadiness());
+   if(req.url==='/api/product/readiness'){
+    // The actual outer route can only narrow what the inner service advertises.
+    const state=businessReadiness(),limit=businessHandler?.frontdeskLimit;
+    if(!businessHandler)return send(200,{...state,frontdeskMode:'unavailable'});
+    if(limit==='query-only'||limit==='preview-only'){
+     const mode=state?.frontdeskMode;
+     const blocked=mode!==undefined&&!['business','preview-only','query-only'].includes(mode);
+     return send(200,{...state,frontdeskMode:blocked?'unavailable':mode==='query-only'?mode:limit});
+    }
+    return send(200,state);
+   }
    if(req.url==='/healthz')return send(200,{edition:'original-product-tongxin',writesEnabled:false});
    const files={'/':'index.html','/business':'index.html','/style.css':'style.css','/tongxin-product.js':'tongxin-product.js','/software-connection.js':'software-connection.js','/software-records.js':'software-records.js','/software-room-directory.js':'software-room-directory.js','/software-guide.js':'software-guide.js','/product-login.js':'product-login.js','/software-management-navigation.js':'software-management-navigation.js'};
    const file=files[req.url];if(!file)return send(404,{error:'not-connected'});

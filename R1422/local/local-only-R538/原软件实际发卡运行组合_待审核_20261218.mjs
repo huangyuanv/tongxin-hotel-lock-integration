@@ -119,8 +119,9 @@ export function createOriginalSoftwareCardComposition({linkReceiptInTransaction,
   if(mapping.hotelId!==hotelId||mapping.roomId!==roomId||mapping.localIssuerId!==localIssuerId||mapping.roomNo!=='101'||binding.vendorIssuerId!==mapping.vendorIssuerId||binding.deviceSeq!==mapping.deviceSeq||trusted.expiresAt<=clock())throw Error('existing-registration-unconfirmed');
   return Object.freeze({snapshotOnly:true,registrationAuthorized:false,executionEnabled:false,state:'local-registration-observed',existingRegistrationVerified:true,evidenceRef:trusted.sessionRef,expiresAt:trusted.expiresAt,vendorIssuerId:binding.vendorIssuerId,deviceSeq:binding.deviceSeq,cloudStateAtObservation:'unknown',existingRegistration:Object.freeze({hotelId,roomId,roomNo:mapping.roomNo,localIssuerId,vendorIssuerId:binding.vendorIssuerId,deviceSeq:binding.deviceSeq})});
  };
+ const previewBlock=(phase,room)=>closed?'tongxin_preview_disabled':phase==='prepare'&&room===roomId&&enablePreparationOnly===true&&bindingOnly===true&&enableBindingRead===true&&allowPhysicalExecution===false?undefined:allowPhysicalExecution!==true?'tongxin_preview_disabled':!runtimeReadyForReservation()?'tongxin_preview_scope_hold':undefined;
  return Object.freeze({
-  previewBlock:(phase,room)=>closed?'tongxin_preview_disabled':phase==='prepare'&&room===roomId&&enablePreparationOnly===true&&bindingOnly===true&&enableBindingRead===true&&allowPhysicalExecution===false?undefined:allowPhysicalExecution!==true?'tongxin_preview_disabled':!runtimeReadyForReservation()?'tongxin_preview_scope_hold':undefined,issueReconciliation:Object.freeze({
+  previewBlock,issueReconciliation:Object.freeze({
    readback:async(i,op,confirmation)=>(await context({...i,roomId,operationId:op})).reconciliation.readback(i,op,confirmation),
    close:async(i,op,confirmation)=>(await context({...i,roomId,operationId:op})).reconciliation.close(i,op,confirmation),
    cancelUnsent:async(i,op,confirmation)=>(await context({...i,roomId,operationId:op})).reconciliation.cancelUnsent(i,op,confirmation)
@@ -212,7 +213,9 @@ export function createOriginalSoftwareCardComposition({linkReceiptInTransaction,
   runtimeReadiness(){
    const physicalExecutionConfigured=!closed&&bindingOnly===false&&allowPhysicalExecution===true;
    const manufacturerAuthenticated=!closed&&[...contexts.values()].some(c=>{const lease=currentLease(c.identity);return c.authenticated&&c.authenticationExpiresAt>clock()&&lease?.active===true&&lease.epoch===c.authenticationLeaseEpoch});
-   return Object.freeze({reservationGate:"fixed-denial",writeScopeGate:"fixed-denial",hostConfigured:!closed,physicalExecutionConfigured,manufacturerAuthenticated,cardExecutionEnabled:false,prewriteBlock:closed?'host-closed':bindingOnly!==false?'binding-only':!physicalExecutionConfigured?'physical-disabled':'scope-contract-unverified',manufacturerConnection:'not-probed',hardwareConnectionVerified:false,automaticCardActions:false});
+   // Display veto only. The room-specific previewBlock still decides each request.
+   const evidencePreviewDisabled=previewBlock('prepare',roomId)!==undefined;
+   return Object.freeze({evidencePreviewDisabled,reservationGate:"fixed-denial",writeScopeGate:"fixed-denial",hostConfigured:!closed,physicalExecutionConfigured,manufacturerAuthenticated,cardExecutionEnabled:false,prewriteBlock:closed?'host-closed':bindingOnly!==false?'binding-only':!physicalExecutionConfigured?'physical-disabled':'scope-contract-unverified',manufacturerConnection:'not-probed',hardwareConnectionVerified:false,automaticCardActions:false});
   },
   physicalExecutionConfigured:bindingOnly===false&&allowPhysicalExecution===true
  });

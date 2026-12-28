@@ -13,11 +13,17 @@ document.querySelector('.date').textContent='当前酒店独立数据库';
 $('connection-submit').disabled=true;
 loginReady52=()=>productReady===true;const originalProductClearSession=clearSession;
 clearSession=function(){let failure52;try{originalProductClearSession();}catch{failure52='base-cleanup';}try{document.querySelector('.preview-pill').textContent=productReady?'业务就绪 · 待员工登录':'业务接入待就绪';filter='all';$('product-change-password')?.remove();productLogin.hidden=false;productLogin.elements.hotelCode.value='YUANWEI_LOCAL_20261124';}catch{failure52??='product-cleanup';}if(failure52)throw Error(failure52);};
-fetch('/api/product/readiness',{cache:'no-store'}).then(async response=>{if(!response.ok)throw Error();const readiness=await response.json();queryOnlyMode=readiness.bindingOnly===true;productReady=readiness.ready===true;document.querySelector('.preview-pill').textContent=productReady?(auth?'员工已登录':'业务就绪 · 待员工登录'):'业务接入待就绪';$('connection-submit').disabled=!productReady;$('connection-login-status').textContent=productReady?'员工登录已就绪；同欣卡务未配置时不能操作卡片。':`业务尚未启用：还缺${readiness.missingTables?.length??'必要'}项数据表或结构。当前不用输入密码。`;}).catch(()=>{document.querySelector('.preview-pill').textContent='业务就绪未核实';$('connection-login-status').textContent='业务就绪状态读取失败，当前不用输入密码。';});
+fetch('/api/product/readiness',{cache:'no-store',redirect:'error'}).then(async response=>{if(response.status!==200)throw Error();const readiness=await response.json();
+ 同欣入口=同欣入口判定(readiness);
+ queryOnlyMode=readiness.bindingOnly===true;productReady=readiness.ready===true;document.querySelector('.preview-pill').textContent=productReady?(auth?'员工已登录':'业务就绪 · 待员工登录'):'业务接入待就绪';$('connection-submit').disabled=!productReady;$('connection-login-status').textContent=productReady?('员工可登录。'+(同欣入口提示()||'发卡仍需单独核对权限。')):`业务尚未启用：还缺${readiness.missingTables?.length??'必要'}项数据表或结构。当前不用输入密码。`;}).catch(()=>{document.querySelector('.preview-pill').textContent='业务就绪未核实';$('connection-login-status').textContent='业务就绪状态读取失败，当前不用输入密码。';});
 productLogin.elements.hotelCode.value='YUANWEI_LOCAL_20261124';productLogin.elements.hotelCode.readOnly=true;
 productLogin.elements.staffNo.value='';
 $('connection-login').querySelector('p').textContent='使用本酒店员工账号登录；厂家接口账号不能替代员工账号。';
-async function enterProduct(){document.querySelector('.preview-pill').textContent='员工已登录';续卡=null;发卡=null;待核实卡=new Map();productLogin.reset();productLogin.elements.hotelCode.value='YUANWEI_LOCAL_20261124';$('connection-login').hidden=true;$('connected-work').hidden=false;document.querySelector('.profile strong').textContent=auth.staffName||auth.staffNo;await load();}
+async function enterProduct(){
+ const owner=auth;
+ 同欣入口='unknown';
+ if(!await 复核同欣入口(()=>auth===owner)||auth!==owner)return;
+ document.querySelector('.preview-pill').textContent='员工已登录';续卡=null;发卡=null;待核实卡=new Map();productLogin.reset();productLogin.elements.hotelCode.value='YUANWEI_LOCAL_20261124';$('connection-login').hidden=true;$('connected-work').hidden=false;document.querySelector('.profile strong').textContent=auth.staffName||auth.staffNo;await load();}
 function firstPasswordChange(){
  $('product-change-password')?.remove();
  productLogin.hidden=true;

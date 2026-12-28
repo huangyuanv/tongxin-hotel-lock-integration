@@ -86,7 +86,7 @@ async function fixture(change,exercise){
     hostConfigured:true,physicalExecutionConfigured:true,manufacturerAuthenticated:true,
     hardwareConnectionVerified:true,cardExecutionEnabled:true,automaticCardActions:false,...config.flags})
   },
-  previewBlock:config.noGate?undefined:phase=>phase==='prepare'?undefined:config.hold,
+  previewBlock:config.previewBlock??(config.noGate?undefined:phase=>phase==='prepare'?undefined:config.hold),
   issuerSelectionRead:{selectedFor:async()=>29,grantSelectedFor:async()=>config.moved?30:29},
   evidencePreparation:{
    prepare:async i=>{
@@ -141,7 +141,7 @@ async function fixture(change,exercise){
    headers:{origin,authorization:'Bearer synthetic_only_fixture','content-type':'application/json'},redirect:'error',signal:AbortSignal.timeout(3500)})
   return {status:response.status,body:await response.json()}
  }
- try{await exercise({post,count,config,order,audit,requests,desk:product.cardDesk})}
+ try{await exercise({post,count,config,order,audit,requests,desk:product.cardDesk,handler})}
  finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}
  return count
 }
@@ -409,6 +409,10 @@ console.log(passed,'passed. No real vendor, device, guest or database used.')
 
 // Optional one-shot browser run. Serve only the two test assets and pass
 // permitted UI actions to the exact same synthetic fixtures as the CLI.
+if(process.argv.includes('--route-ui')){
+ const {routeUI}=await import('./review-3/route-ui.mjs')
+ await routeUI({fixture,board,root,source,now,before:process.argv.includes('--before')})
+}
 if(process.argv.includes('--ui'))await browserRun()
 async function browserRun(){
  const cases={

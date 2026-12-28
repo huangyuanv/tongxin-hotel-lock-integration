@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'">
+<title>同欣 #3 · 前台入口权限对照</title>
+<style>
+body{margin:2rem auto;max-width:68rem;font:16px/1.65 system-ui,sans-serif;color:#182f41}
+h1{font-size:1.4rem}pre{white-space:pre-wrap}iframe{height:1px;width:1px;border:0}
+</style>
+<h1>前台权限对照 · 仅合成数据</h1>
+<p>逐组加载原页面控制器和登录脚本。使用本机隔离应用，未接入设备或真实服务。</p>
+<pre id="report"></pre>
+<template id="shell">
+ <div class="demo-banner"></div><div class="preview-pill"></div><div class="date"></div><div class="hotel-switch"></div>
+ <button class="profile"></button><div class="brand"></div><nav id="platform-nav"></nav><p id="breadcrumb"></p>
+ <div id="assist-fab"></div><div id="assist-drawer"></div><main></main>
+ <dialog id="preview-dialog"><div class="tiny-label"></div><h2 id="dialog-title"></h2>
+ <button id="dialog-close">关闭</button><div id="dialog-body"></div>
+ <button id="dialog-cancel">取消</button><button id="dialog-confirm">确认</button></dialog>
+ <script>
+ Date.now=()=>parent.fixedNow
+ window.fetch=async(path,init={})=>{
+  if(path.endsWith('/reviews')&&init.method==='GET')return Response.json({items:[]})
+  const r=await parent.relay({path,body:init.body&&JSON.parse(init.body)})
+  if(r.offline)throw Error('synthetic interruption')
+  return Response.json(r.body,{status:r.status})
+ }
+ </script>
+ <script src="./client.js"></script>
+ <script>
+ window.exercise=async(entry,mode)=>{
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,1))
+  const until=async ready=>{for(let n=0;n<500;n++){if(ready())return;await tick()}throw Error('timeout')}
+  const settle=()=>until(()=>!busy)
+  const press=async el=>{el.click();el.click();await settle()}
+  const enabled=id=>!!$(id)&&!$(id).disabled
+  await until(()=>productReady)
+  auth={hotelId:53,token:'synthetic-only'}
+  await enterProduct()
+  const check=entry==='checkin'
+  if(mode==='query'||mode==='after-board'){
+   document.querySelector('[data-db-detail]').click()
+   $(check?'db-detail-checkin':'db-detail-issue').click()
+  }else document.querySelector(check?'[data-db-checkin]':'[data-db-issue]').click()
+  const state={save:check&&enabled('dialog-confirm'),prepare:false,offer:false,preview:false}
+  if(check){
+   if(state.save){
+    const local=t=>new Date(Date.now()+28800000+t).toISOString().slice(0,16)
+    $('db-guest').value='合成';$('db-arrival').value=local(-3600000);$('db-departure').value=local(3600000)
+    if(mode==='save-veto')await parent.relay({restrict:true})
+    await press($('dialog-confirm'))
+   }else $('dialog-confirm').click()
+  }
+  state.prepare=enabled('db-issue-prepare')
+  if(state.prepare)await press($('db-issue-prepare'))
+  else $('db-issue-prepare')?.click()
+  const consent=$('db-evidence-consent'),confirm=$('db-evidence-confirm')
+  if(confirm&&!confirm.disabled)throw Error('confirmation without consent')
+  if(consent){
+   if(mode.startsWith('consent-'))await parent.relay({restrict:true})
+   consent.click();await settle()
+   state.offer=enabled('db-evidence-confirm')
+   if(!state.offer&&!mode.startsWith('consent-'))throw Error('broken consent')
+   if(mode.startsWith('late-'))await parent.relay({restrict:true})
+   await press(confirm)
+   state.preview=!state.offer&&!!document.querySelector('#db-issue-card-body button:disabled')
+  }else{
+   if(confirm)throw Error('unexpected active control')
+   const passive=[...document.querySelectorAll('#db-issue-card-body button')].find(b=>b.textContent==='确认房锁与单房策略')
+   state.preview=!!passive&&passive.disabled
+   if(passive&&!passive.disabled)throw Error('unexpected confirmation')
+   passive?.click()
+  }
+  if(mode==='read-veto'||mode==='write-veto'){
+   $('db-issue-read-consent').click()
+   await press($('db-issue-explicit-read'))
+   if(mode==='write-veto'){
+    $('db-issue-consent').click()
+    await press($('db-issue-confirm'))
+   }
+  }
+  const initialCopy=$('dialog-body').textContent
+  if(mode.startsWith('late-')||mode.startsWith('consent-')||mode==='after-board'||mode==='outer'||mode==='server-veto'){
+   await parent.relay({restore:true})
+   if(发卡){
+    if(typeof 复核同欣入口==='function')await 复核同欣入口(()=>true)
+    绘制发卡()
+    if($('db-evidence-consent')||$('db-evidence-confirm'))throw Error('old preview revived')
+    confirm?.click();await settle()
+   }
+  }
+  const copy=initialCopy
+  return {...state,limited:/仅支持查询|仅可预览|未开放发卡准备|未核实当前入口权限|入口受限/.test(copy),
+   savedNotice:copy.includes('入住登记已保存'),settlement:!!document.querySelector('[id^="tx-"]'),read:!!$('db-issue-explicit-read'),write:!!$('db-issue-confirm')}
+ }
+ </script>
+</template>
+<script>
+const cases=__CASES__,output=[]
+window.fixedNow=__NOW__
+const report=document.getElementById('report')
+let tag
+window.relay=async msg=>{
+ const r=await fetch('./action',{method:'POST',body:JSON.stringify({tag,...msg}),
+  headers:{'content-type':'application/json'},credentials:'omit',redirect:'error'})
+ if(!r.ok)throw Error('fixture rejected request')
+ return r.json()
+}
+;(async()=>{
+ for(const [entry,mode] of cases){
+  tag=entry+'/'+mode
+  const frame=document.createElement('iframe')
+  const loaded=new Promise(resolve=>{frame.onload=resolve})
+  frame.srcdoc=document.getElementById('shell').innerHTML
+  document.body.append(frame)
+  await loaded
+  const result=await frame.contentWindow.exercise(entry,mode)
+  frame.remove()
+  const row=await relay({end:true,result})
+  output.push(row.summary)
+  report.textContent=output.join('\n')
+ }
+ window.__pageCheck={result:'PASS',total:output.length,failed:0,output}
+})().catch(e=>{
+ report.textContent+='\nFAIL '+tag+' '+e.message
+ window.__pageCheck={result:'FAIL',tag,error:e.message,total:output.length}
+})
+</script></html>
