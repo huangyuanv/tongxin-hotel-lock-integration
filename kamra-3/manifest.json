@@ -1,0 +1,22 @@
+{
+  "upstream": "544671fbd503d069fd08c5baf1e232f7b426cc63",
+  "changedFiles": {
+    "frontend/src/components/CheckInDialog.tsx": "520ca9cba22b1ce407b599763b48f2b7a8db3a75e06ae77a26c1b665f5d8e80f",
+    "frontend/src/i18n/locales/zh-CN.json": "bfe8bd8f5bea576b07c10943a60fa56f7c693bf7d2c27bccf24ee6ee42374fc7",
+    "frontend/src/screens/ReservationDetail.tsx": "6a31c4364526fb5726c5ff17c4e555b6cee74488e2757a073c12ffb44afba83a",
+    "frontend/src/lib/api.ts": "dcc110867e21950accfa9c224863ad92bb96e75bff33cdc151fc3c89245138bd",
+    "kamra/checkin.py": "02ea39981512ffec4d11be349afdc0833b4d889e8946a207d7223fd7067ece2e",
+    "kamra/api.py": "3a8231984d4826ff4d87a2907bc63d0ba8e19299434757397ecbcf9f5c3663ae",
+    "kamra/sop.py": "f65d4d70723d049888d96cb4fc3cef043c2e6dd0a3bde09f7749428f55669f83",
+    "kamra/door_lock.py": "2e08f9b85ef719d5c0f069be8a991e29f25902a8989a224d13f1b420e5c1ee37",
+    "kamra/settings.py": "96b2d337a3040ef964b11c7db888735df40b1a621a63cb5f3a8bc7b799b737c0",
+    "kamra/rooms.py": "a10ace354936cfec73a75a86c335130096b3b83873fd4fb039b42cc98996c54d",
+    "frontend/src/lib/rooms.ts": "a57110577a5ef821f6e2c3181f811fcadc6d52308ade357bf68c23493da824e1",
+    "frontend/src/components/RoomDrawer.tsx": "9591902d57f908a0b735352b9cd4eed4f4d130b7f0a2707c4dd959a8e92dffd4",
+    "kamra/scripts/eval_harness.py": "8723245e7c907cf7c14af0b755d8b0c86ff7c9cda238eeabbadc8064ee4d75af",
+    "kamra/hooks.py": "c3690eb4e20c340cccbd5d41dea53ea03b215c12c8c4727505dd85fe2aace96e"
+  },
+  "patchSha256": "c1c654deafa6cfbcd80633e951ac9fdd6d42b50bafa8b616453198c89ccdb69f",
+  "appliedMatch": 14,
+  "revertedMatch": 14
+}

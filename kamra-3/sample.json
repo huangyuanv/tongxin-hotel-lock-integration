@@ -1,0 +1,49 @@
+{
+  "fixture": "synthetic-101-only",
+  "stay": {
+    "site": "SYN-SITE",
+    "property": "SYN-P",
+    "reservation": "SYN-R",
+    "roomRef": "SYN-ROOM",
+    "roomNumber": "101",
+    "status": "Checked In",
+    "occupancy": "Occupied",
+    "zone": "Asia/Shanghai",
+    "validFrom": "2026-12-28T15:00:00+08:00",
+    "validTo": "2026-12-29T11:00:00+08:00"
+  },
+  "proof": {
+    "operation": "SYN-OP-01",
+    "staffSessionRef": "SYN-SESSION",
+    "vendorSessionRef": "SYN-LOGIN",
+    "issuerBindingRef": "SYN-ISSUER",
+    "lockBindingRef": "SYN-LOCK",
+    "observedAt": "2026-12-28T15:00:00+08:00",
+    "expiresAt": "2026-12-28T15:02:00+08:00",
+    "authorized": true,
+    "online": true,
+    "manualConfirmation": true,
+    "automaticActionsOff": true,
+    "reservationRef": "SYN-RESERVE-01",
+    "explicitReadRef": "SYN-READ-01",
+    "cardRef": "SYN-CARD-A",
+    "wholeCardAllowed": true,
+    "scopeReadRef": "SYN-READ-01",
+    "clientRequestRef": "SYN-REQ-01"
+  },
+  "results": {
+    "notSent": {"operation": "SYN-OP-01", "clientRequestRef": "SYN-REQ-01", "outcome": "not_sent"},
+    "accepted": {"operation": "SYN-OP-01", "clientRequestRef": "SYN-REQ-01", "outcome": "accepted"},
+    "unknown": {"operation": "SYN-OP-01", "clientRequestRef": "SYN-REQ-01", "outcome": "unknown"},
+    "written": {"operation": "SYN-OP-01", "clientRequestRef": "SYN-REQ-01", "outcome": "written", "writeEvidenceRef": "SYN-WRITE-01", "cardRef": "SYN-CARD-A"}
+  },
+  "readback": {
+    "operation": "SYN-OP-01",
+    "clientRequestRef": "SYN-REQ-01",
+    "writeEvidenceRef": "SYN-WRITE-01",
+    "cardRef": "SYN-CARD-A",
+    "roomNumber": "101",
+    "validFrom": "2026-12-28T15:00:00+08:00",
+    "validTo": "2026-12-29T11:00:00+08:00"
+  }
+}

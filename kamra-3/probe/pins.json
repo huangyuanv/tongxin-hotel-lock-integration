@@ -1,0 +1,125 @@
+{
+  "sha": "544671fbd503d069fd08c5baf1e232f7b426cc63",
+  "files": {
+    "frontend/package-lock.json": [
+      "b40a799d61d62d7842934b5a6e3a9a20fa6457f4",
+      109249
+    ],
+    "frontend/package.json": [
+      "3d57b9a187e5abcef43e2f699ad813e759e5a953",
+      2480
+    ],
+    "frontend/src/components/CheckInDialog.tsx": [
+      "3678ea68a5cbdd4f0853a3757797aa3d3da71f8b",
+      65444
+    ],
+    "frontend/src/components/StepFlow.tsx": [
+      "95f6685b52f14b1c345d0a7ce61c4e85815411e5",
+      8639
+    ],
+    "frontend/src/lib/api.ts": [
+      "fcdaeb55b7402a2e7a338d7c4a06b39b21b14d24",
+      72026
+    ],
+    "frontend/src/screens/ReservationDetail.tsx": [
+      "7750128d818bd54736fb9784561ee3a6af45eb79",
+      41415
+    ],
+    "kamra/api.py": [
+      "0fa180d7cab79a87aa4fe5a0a08ae9c438672c08",
+      537815
+    ],
+    "kamra/checkin.py": [
+      "2a029fc1e45f695fe8bf094da8cb83c7b16e6d13",
+      50401
+    ],
+    "kamra/door_lock.py": [
+      "e3a6886a25e39664bb620c1a1a68429f470d32eb",
+      4678
+    ],
+    "kamra/sop.py": [
+      "05bbd885d5992e437de528eaf8902aa82eadd370",
+      42314
+    ],
+    "kamra/rooms.py": [
+      "10b4a30bf09bf6cef319e999e90a18e0f4983f55",
+      25983
+    ],
+    "kamra/settings.py": [
+      "f05732828b7ea486ea12ee330a13ff50c93cabd5",
+      73076
+    ],
+    "frontend/src/screens/Rooms.tsx": [
+      "18de4d4774a1091d0f82336ca519c4aa275e54e1",
+      16771
+    ],
+    "frontend/src/components/RoomDrawer.tsx": [
+      "b64b35cd802a4d61de4ef2d6825339fe102894e5",
+      37098
+    ],
+    "frontend/src/lib/rooms.ts": [
+      "bf0a6e855dc1d14ca4881fb9e2f41d31150b721e",
+      8606
+    ],
+    "frontend/src/lib/floors.ts": [
+      "094a42f7db7968aa90b073c3d7691dcfa2508464",
+      969
+    ],
+    "frontend/src/components/ui/sheet.tsx": [
+      "6bc869eb652ab06965870c5acbcd9742b232a8c8",
+      2245
+    ],
+    "frontend/src/components/ui/button.tsx": [
+      "e35620dc9f5de85192b2d3ae775fce76d78c742a",
+      966
+    ],
+    "frontend/src/components/ui/badge.tsx": [
+      "15ef850b90069874094ea44c163495d88c322469",
+      934
+    ],
+    "frontend/src/i18n/locales/zh-CN.json": [
+      "aa57633c340d10adec8e1d59305fff91d9450ae3",
+      542343
+    ],
+    "frontend/src/lib/i18n.ts": [
+      "93ddfd11ad18a1b9315e89a96cf0737286290899",
+      3846
+    ],
+    "frontend/src/lib/utils.ts": [
+      "d8018b8cd05f8e67178975d29a869ca03d76626d",
+      615
+    ],
+    "frontend/src/screens/settings/api.ts": [
+      "00ddb00ca25feee7a05d138356b063a880b0be7f",
+      5041
+    ],
+    "frontend/src/screens/settings/ModulePage.tsx": [
+      "1fa177843e37be967afe5bd2832fe81b5cc56954",
+      12137
+    ],
+    "frontend/src/components/ui/card.tsx": [
+      "bfa3dc5be10201af7c2f93721e3ae7826a6a51c6",
+      975
+    ],
+    "frontend/src/components/ui/switch.tsx": [
+      "e8d608fcd9fdc0af74d3028c12dda1cca8fde60e",
+      1137
+    ],
+    "kamra/__init__.py": [
+      "fe3ab9789b1622da5cfa53e8fd185897cbc23452",
+      79
+    ],
+    "kamra/channel_manager.py": [
+      "40fb2e0d7821c371ac0e84b5cc593f57d1dd4f8a",
+      56637
+    ],
+    "kamra/scripts/eval_harness.py": [
+      "58a467e917b5a60d8540a529697480c2f1cc9292",
+      720405
+    ],
+    "kamra/hooks.py": [
+      "d25a000b3f757f9497746c7c6adb2cd35dde40d4",
+      28399
+    ]
+  }
+}

@@ -1,0 +1,545 @@
+diff --git a/frontend/src/components/CheckInDialog.tsx b/frontend/src/components/CheckInDialog.tsx
+--- a/frontend/src/components/CheckInDialog.tsx
++++ b/frontend/src/components/CheckInDialog.tsx
+@@ -348,10 +348,14 @@
+   const { t, tn } = useT()
+   const [flow, setFlow] = useState<Flow | null>(null)
+   const [busy, setBusy] = useState(false)
++  const [uncertain, setUncertain] = useState(false)
++  const confirming = useRef(false)
++  const tongxin = flow?.keys.adapter === "tongxin"
++  const reviewOnly = uncertain || (tongxin && flow?.reservation.status === "Checked In")
+   const [error, setError] = useState<string | null>(null)
+   const [finished, setFinished] = useState<{
+     room: string | null
+-    keys?: { message: string } | null
++    keys?: { message: string; adapter?: string } | null
+   } | null>(null)
+ 
+   // per-step drafts
+@@ -531,7 +535,10 @@
+   async function onContinue() {
+     if (!flow) return
+     const key = nav.current
+-    if (key === "confirm") return confirm()
++    if (key === "confirm") {
++      if (reviewOnly) return props.onDone()
++      return confirm()
++    }
+     const s = flow.steps.find((x) => x.step_key === key)
+     if (s?.state === "done" && !(key === "guest_ids" && detailsDirty)) {
+       nav.next()
+@@ -571,6 +578,7 @@
+         }
+         return
+       case "keys":
++        if (tongxin) return
+         await run("kamra.checkin.issue_keys", { key_count: keyCount, key_cards: keyCards || undefined })
+         return
+       case "guest_requests":
+@@ -611,10 +619,19 @@
+   }
+ 
+   async function confirm() {
++    if (reviewOnly || confirming.current || !flow || flow.reservation.name !== props.reservation) return
++    if (tongxin && flow.reservation.status !== "Confirmed") {
++      setUncertain(true)
++      return
++    }
++    confirming.current = true
+     setBusy(true)
+     setError(null)
+     try {
+-      const out = await call<{ room: string | null; keys?: { message: string } }>(
++      const out = await call<{
++        ok: boolean; reservation: string; room: string | null
++        keys?: { message: string; adapter?: string }
++      }>(
+         "kamra.api.check_in",
+         {
+           reservation: props.reservation,
+@@ -622,12 +639,19 @@
+           ...(auditBlock && !auditBlock.can_approve ? { supervisor: sup, supervisor_pin: supPin } : {}),
+         },
+       )
+-      setFinished({ room: flow?.room.room_number ?? out.room, keys: out.keys ?? null })
++      if ((tongxin || out.keys?.adapter === "tongxin") &&
++          (out.ok !== true || out.reservation !== props.reservation || out.room !== flow.room.room)) {
++        setUncertain(true)
++        await load()
++        return
++      }
++      setFinished({ room: flow.room.room_number ?? out.room, keys: out.keys ?? null })
+     } catch (e) {
+-      // reload first: adopting the new flow clears the error
++      if (tongxin) setUncertain(true)
+       await load()
+-      setError(serverError(e))
++      if (!tongxin) setError(serverError(e))
+     } finally {
++      confirming.current = false
+       setBusy(false)
+     }
+   }
+@@ -639,6 +663,7 @@
+     : undefined
+ 
+   if (finished && flow) {
++    const hold = tongxin || finished.keys?.adapter === "tongxin"
+     return (
+       <Sheet
+         wide
+@@ -656,7 +681,7 @@
+               <Printer className="size-4" aria-hidden /> {t("Print registration card")}
+             </a>
+             <Button className="ms-auto px-6 py-2.5 text-base" onClick={props.onDone}>
+-              {t("Done")}
++              {hold ? t("Return to stay") : t("Done")}
+             </Button>
+           </div>
+         }
+@@ -670,20 +695,38 @@
+                   ? t("{name} is checked in to room {room}", { name: flow.reservation.guest_name, room: finished.room })
+                   : t("{name} is checked in", { name: flow.reservation.guest_name })}
+               </p>
+-              <p className="mt-1 text-sm">
+-                {flow.keys.count
+-                  ? t("{n} key(s) handed over.", { n: flow.keys.count })
+-                  : t("No keys recorded.")}
+-              </p>
++              {!hold && (
++                <p className="mt-1 text-sm">
++                  {flow.keys.count
++                    ? t("{n} key(s) handed over.", { n: flow.keys.count })
++                    : t("No keys recorded.")}
++                </p>
++              )}
+             </div>
+           </div>
+-          {(finished.keys?.message || keyMessage) && (
++          {hold && (
++            <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
++              {t("Tongxin key issuance not verified. Check the original operation before handing over a key. Do not issue again.")}
++            </p>
++          )}
++          {!hold && (finished.keys?.message || keyMessage) && (
+             <p className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-700">
+               <KeyRound className="mt-0.5 size-4 shrink-0 text-zinc-500" aria-hidden />
+               {translateUI(finished.keys?.message || keyMessage)}
+             </p>
+           )}
+         </div>
++      </Sheet>
++    )
++  }
++
++  if (uncertain) {
++    return (
++      <Sheet wide title={title} onClose={props.onDone}
++        footer={<Button disabled={busy} onClick={props.onDone}>{t("Return to stay")}</Button>}>
++        <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
++          {t("Check-in result unknown. Reopen the stay and check the original operation. Do not repeat check-in or issue a key.")}
++        </p>
+       </Sheet>
+     )
+   }
+@@ -726,7 +769,7 @@
+           onBack={nav.isFirst ? undefined : nav.back}
+           onSkip={optional ? onSkip : undefined}
+           onContinue={onContinue}
+-          continueDisabled={isConfirm && (!!flow?.missing_required.length || (!!earlyTo && !early) || needsSupervisor)}
++          continueDisabled={isConfirm && !reviewOnly && (!!flow?.missing_required.length || (!!earlyTo && !early) || needsSupervisor)}
+           disabledReason={flow?.missing_required.length
+             ? t("Assign a room before check-in.")
+             : needsSupervisor
+@@ -735,7 +778,9 @@
+           continueLabel={
+             busy
+               ? t("Saving…")
+-              : isConfirm
++              : isConfirm && reviewOnly
++                ? t("Return to stay")
++                : isConfirm
+                 ? earlyTo
+                   ? t("Move arrival and check in")
+                   : softPending > 0
+@@ -1228,7 +1273,7 @@
+             </div>
+           )}
+ 
+-          {nav.current === "keys" && (
++          {nav.current === "keys" && !tongxin && (
+             <div className="space-y-4">
+               {!flow.keys.manual && (
+                 <p className="rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-700">
+@@ -1388,7 +1433,8 @@
+               )}
+               <ul className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white">
+                 {flow.steps
+-                  .filter((s) => s.relevant && (!EXPRESS_HIDE.has(s.step_key) || s.state === "done"))
++                  .filter((s) => s.relevant && !(tongxin && s.step_key === "keys") &&
++                    (!EXPRESS_HIDE.has(s.step_key) || s.state === "done"))
+                   .map((s) => {
+                     const hardMissing = flow.missing_required.includes(s.step_key)
+                     const soft = (flow.pending_backfill ?? []).some((p) => p.step === s.step_key)
+@@ -1434,13 +1480,22 @@
+                     )
+                   })}
+               </ul>
+-              {flow.missing_required.length > 0 ? (
++              {tongxin && (
++                <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
++                  {reviewOnly
++                    ? t("Already checked in. Key issuance not verified. Check the original operation. Do not issue again.")
++                    : t("Check-in does not confirm key issuance. Verify the key separately.")}
++                </p>
++              )}
++              {reviewOnly ? null : flow.missing_required.length > 0 ? (
+                 <p className="text-sm font-medium text-rose-700">
+                   {t("Assign a room before check-in.")}
+                 </p>
+               ) : softPending > 0 ? (
+                 <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+-                  {tn(softPending, "{n} item left for after check-in. The guest can go to the room now.", "{n} items left for after check-in. The guest can go to the room now.")}
++                  {tongxin
++                    ? tn(softPending, "{n} item left for after check-in.", "{n} items left for after check-in.")
++                    : tn(softPending, "{n} item left for after check-in. The guest can go to the room now.", "{n} items left for after check-in. The guest can go to the room now.")}
+                 </p>
+               ) : (
+                 <p className="text-sm text-zinc-600">{t("Ready. Check the guest in.")}</p>
+diff --git a/frontend/src/components/RoomDrawer.tsx b/frontend/src/components/RoomDrawer.tsx
+--- a/frontend/src/components/RoomDrawer.tsx
++++ b/frontend/src/components/RoomDrawer.tsx
+@@ -519,6 +519,11 @@
+               {tn(s.adults, "{n} adult", "{n} adults")}
+               {s.children ? ` + ${tn(s.children, "{n} child", "{n} children")}` : ""}
+             </div>
++            {d.can.desk && s.tongxin_pending === true && (
++              <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
++                {t("Tongxin key issuance not verified. Check the original operation. Do not issue again.")}
++              </p>
++            )}
+             {s.balance_due !== undefined && (
+               <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
+                 <Money label={t("Stay total")} value={s.total} />
+diff --git a/frontend/src/i18n/locales/zh-CN.json b/frontend/src/i18n/locales/zh-CN.json
+--- a/frontend/src/i18n/locales/zh-CN.json
++++ b/frontend/src/i18n/locales/zh-CN.json
+@@ -7965,5 +7965,14 @@
+   "{n} hotel asked": "{n} 家酒店提出了请求",
+   "{n} hotels asked": "{n} 家酒店提出了请求",
+   "You asked for this.": "您已申请此项。",
+-  "Me too": "我也要"
++  "Me too": "我也要",
++  "Tongxin is for offline review only. It cannot issue or revoke keys. Manual uses the hotel's encoder.": "同欣仅供离线核对，不能发卡或注销房卡。手工模式仍由酒店使用原制卡机。",
++  "Return to stay": "返回住单",
++  "Tongxin key issuance not verified. Check the original operation before handing over a key. Do not issue again.": "同欣房卡尚未核实。请先核对原操作，暂勿交卡或再次发卡。",
++  "Check-in result unknown. Reopen the stay and check the original operation. Do not repeat check-in or issue a key.": "入住结果待核。请重开原住单核对，暂勿重复入住或发卡。",
++  "Already checked in. Key issuance not verified. Check the original operation. Do not issue again.": "已办理入住，房卡尚未核实。请查原操作，暂勿再次发卡。",
++  "Check-in does not confirm key issuance. Verify the key separately.": "办理入住后还需单独核实房卡。",
++  "Tongxin key issuance not verified. Check the original operation. Do not issue again.": "同欣房卡尚未核实。请查原操作，暂勿再次发卡。",
++  "{n} item left for after check-in.": "入住后还有 {n} 项待补。",
++  "{n} items left for after check-in.": "入住后还有 {n} 项待补。"
+ }
+diff --git a/frontend/src/lib/api.ts b/frontend/src/lib/api.ts
+--- a/frontend/src/lib/api.ts
++++ b/frontend/src/lib/api.ts
+@@ -2059,6 +2059,8 @@
+   call("kamra.api.set_housekeeping_status", { room, status })
+ 
+ export interface ReservationDetail {
++  /** Display-only hold. Never a grant to issue a key. */
++  tongxin_pending?: boolean
+   name: string
+   /** set when the stay is one room of a group booking */
+   group: { name: string; group_name: string; rooms: number; to_check_in: number } | null
+diff --git a/frontend/src/lib/rooms.ts b/frontend/src/lib/rooms.ts
+--- a/frontend/src/lib/rooms.ts
++++ b/frontend/src/lib/rooms.ts
+@@ -98,6 +98,7 @@
+   photos: string[]
+   stay: {
+     name: string
++    tongxin_pending?: boolean
+     guest: string
+     guest_name: string
+     check_in_date: string
+diff --git a/frontend/src/screens/ReservationDetail.tsx b/frontend/src/screens/ReservationDetail.tsx
+--- a/frontend/src/screens/ReservationDetail.tsx
++++ b/frontend/src/screens/ReservationDetail.tsx
+@@ -369,6 +369,12 @@
+         )}
+         {d.guest?.blacklisted === 1 && <Badge tone="rose">{translate("Blacklisted")}</Badge>}
+       </div>
++
++      {d.status === "Checked In" && d.tongxin_pending === true && (
++        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
++          {translate("Tongxin key issuance not verified. Check the original operation. Do not issue again.")}
++        </p>
++      )}
+ 
+       {error && (
+         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+diff --git a/kamra/api.py b/kamra/api.py
+--- a/kamra/api.py
++++ b/kamra/api.py
+@@ -6138,6 +6138,7 @@
+ 	"""Everything about one booking in a single call - stay, money, guest,
+ 	booker and the actions currently available. Powers the reservation drawer."""
+ 	from kamra.business_date import get_business_date
++	from kamra.checkin import uses_tongxin
+ 	from kamra.kamra.doctype.reservation.reservation import uses_member_rooms
+ 	res = frappe.get_doc("Reservation", reservation)
+ 
+@@ -6293,6 +6294,7 @@
+ 			"id_unverified": res.precheckin_status == "Submitted",
+ 		},
+ 		"checkin_backfill": _checkin_backfill(res),
++		"tongxin_pending": res.status == "Checked In" and uses_tongxin(res),
+ 	}
+ 
+ 
+@@ -6488,7 +6490,10 @@
+ 		early_arrival_to,
+ 		evaluate,
+ 		soft_pending,
++		uses_tongxin,
+ 	)
++	if doc.status != "Confirmed" and uses_tongxin(doc):
++		frappe.throw(_("Reopen the stay and check its status. Do not repeat check-in."))
+ 	moved_from = None
+ 	audit_approver = None
+ 	if doc.status == "Confirmed":
+diff --git a/kamra/checkin.py b/kamra/checkin.py
+--- a/kamra/checkin.py
++++ b/kamra/checkin.py
+@@ -404,7 +404,23 @@
+ 	return vals
+ 
+ 
++def uses_tongxin(res) -> bool:
++	"""The configured connector must never silently fall back to manual encoding."""
++	from kamra.settings import get_setting
++	return get_setting(res.property, "door_lock_adapter", "manual") == "tongxin"
++
++
++def _tongxin_hold() -> dict:
++	"""Automatic hooks are display-only. They cannot prove or initiate a write."""
++	return {"ok": False, "manual": False, "adapter": "tongxin",
++	        "message": _("Tongxin key issuance not verified. Check the original operation. Do not issue again.")}
++
++
+ def _keys(res) -> dict:
++	if uses_tongxin(res):
++		return {"count": cint(res.get("key_count")), "cards": "", "issued_by": None,
++		        "issued_at": None, "adapter": "tongxin", "adapter_label": "Tongxin", "manual": False}
++
+ 	from kamra.door_lock import get_adapter
+ 	adapter = get_adapter(res.property)
+ 	return {
+@@ -577,6 +593,8 @@
+ 	"""Called by check_in once the guest is in: a connected lock system
+ 	makes the keys the desk recorded in the Keys step. The manual adapter
+ 	needs nothing here (staff already encoded the cards)."""
++	if uses_tongxin(res):
++		return _tongxin_hold()
+ 	count = cint(res.get("key_count"))
+ 	if not count or not res.room:
+ 		return None
+@@ -588,6 +606,8 @@
+ 
+ 
+ def _call_adapter(adapter, res, count: int) -> dict:
++	if adapter.key == "tongxin":
++		return _tongxin_hold()
+ 	from kamra.door_lock import KeyRequest
+ 	from kamra.settings import get_setting
+ 	out_time = str(get_setting(res.property, "checkout_time") or "11:00")[:5]
+@@ -1033,6 +1053,8 @@
+ 	encodes the cards at the encoder and notes the card numbers here."""
+ 	res = _res(reservation)
+ 	_open(res)
++	if uses_tongxin(res):
++		frappe.throw(_tongxin_hold()["message"])
+ 	count = cint(key_count)
+ 	if count < 1 or count > 10:
+ 		frappe.throw(_("Keys: between 1 and 10."))
+diff --git a/kamra/door_lock.py b/kamra/door_lock.py
+--- a/kamra/door_lock.py
++++ b/kamra/door_lock.py
+@@ -104,6 +104,24 @@
+ 		                 message="Collect the key cards; they expire at check-out time.")
+ 
+ 
++class TongxinReviewAdapter(DoorLockAdapter):
++	"""Opt-in isolated review only. No hardware, credentials, automatic retry or revoke."""
++
++	key = "tongxin"
++	label = "Tongxin (offline review only)"
++	supports_revoke = False
++
++	def health(self, property: str) -> dict:
++		return {"ok": False, "message": "Offline review only. No device service."}
++
++	def issue_key(self, request: KeyRequest) -> KeyResult:
++		return KeyResult(ok=False, adapter=self.key,
++		                 message="Key issuance not verified. Check the original operation. Do not issue again.")
++
++	def revoke_keys(self, property: str, reservation: str, room: str) -> KeyResult:
++		return KeyResult(ok=False, adapter=self.key, message="Revocation not verified. Contact the supervisor.")
++
++
+ _BUILTIN: dict[str, type[DoorLockAdapter]] = {ManualAdapter.key: ManualAdapter}
+ 
+ 
+@@ -128,5 +146,8 @@
+ 	"""The adapter the property chose; the manual one when unset or unknown."""
+ 	from kamra.settings import get_setting
+ 	key = get_setting(property, "door_lock_adapter", DEFAULT_ADAPTER) or DEFAULT_ADAPTER
++	# A missing or replaced review hook must not become a manual encoder instruction.
++	if key == "tongxin":
++		return TongxinReviewAdapter()
+ 	cls = registered_adapters().get(key) or ManualAdapter
+ 	return cls()
+diff --git a/kamra/hooks.py b/kamra/hooks.py
+--- a/kamra/hooks.py
++++ b/kamra/hooks.py
+@@ -577,7 +577,11 @@
+ 
+ # Door lock connectors (kamra.door_lock). A vendor app adds its own:
+ # kamra_door_lock_adapters = {"acme": "acme_kamra.locks.AcmeAdapter"}
+-kamra_door_lock_adapters = {"manual": "kamra.door_lock.ManualAdapter"}
++# Isolated review only. Manual remains the default. The review class never issues a key.
++kamra_door_lock_adapters = {
++	"manual": "kamra.door_lock.ManualAdapter",
++	"tongxin": "kamra.door_lock.TongxinReviewAdapter",
++}
+ 
+ # Phone system connectors (kamra.pbx); "none" and "asterisk" are built in. A vendor app adds its own:
+ # kamra_pbx_adapters = {"acme": "acme_kamra.pbx.AcmeAdapter"}
+diff --git a/kamra/rooms.py b/kamra/rooms.py
+--- a/kamra/rooms.py
++++ b/kamra/rooms.py
+@@ -214,6 +214,9 @@
+ 	nxt = nxt[0] if nxt else None
+ 	can = _permissions()
+ 	if stay:
++		if can["desk"]:
++			from kamra.checkin import uses_tongxin
++			stay["tongxin_pending"] = uses_tongxin(r)
+ 		stay["check_in_date"] = str(stay.check_in_date)
+ 		stay["check_out_date"] = str(stay.check_out_date)
+ 		stay["departing_today"] = getdate(stay.check_out_date) <= today
+diff --git a/kamra/scripts/eval_harness.py b/kamra/scripts/eval_harness.py
+--- a/kamra/scripts/eval_harness.py
++++ b/kamra/scripts/eval_harness.py
+@@ -10153,6 +10153,34 @@
+ 	flow = ci.checkin_flow(res.name)
+ 	assert flow["guest"]["id_number"].endswith("4567") and "Z123" not in flow["guest"]["id_number"]
+ 	assert "guest_ids" not in {p["step"] for p in flow["pending_backfill"]}
++
++
++@check("Tongxin review: no automatic issue, no inferred handover")
++def t_tongxin_review():
++	# Synthetic fixtures only. No reservation, property or device is accessed.
++	from unittest.mock import patch
++	from kamra import checkin, door_lock, settings, sop
++	adapter = door_lock.TongxinReviewAdapter()
++	request = door_lock.KeyRequest(
++		property="SYN-P", reservation="SYN-R", room="SYN-ROOM", room_number="101",
++		valid_from="2026-12-28 15:00:00", valid_to="2026-12-29 11:00:00")
++	res = frappe._dict(property=request.property, room=request.room, key_count=1)
++	assert not adapter.health(request.property)["ok"]
++	assert not adapter.issue_key(request).ok
++	assert not adapter.supports_revoke and not adapter.revoke_keys("SYN-P", "SYN-R", "SYN-ROOM").ok
++	spec = settings.SETTINGS["door_lock_adapter"][1]
++	with patch.object(door_lock, "registered_adapters", return_value={"tongxin": type(adapter)}):
++		assert "tongxin" in settings._spec_json(spec)["options"]
++		assert settings._validate(spec, "tongxin") == "tongxin"
++	with patch.object(door_lock, "registered_adapters", return_value={}):
++		assert "tongxin" not in settings._spec_json(spec)["options"]
++	with patch.object(settings, "get_setting", return_value="tongxin"), \
++	     patch.object(door_lock, "get_adapter", side_effect=AssertionError("unexpected device path")):
++		assert checkin.after_check_in(res)["ok"] is False
++		keys = checkin._keys(res)
++	step = sop.evaluate_checkin_step({"step_key": "keys"}, {
++		"keys": keys, "records": {"keys": {"state": "done"}}})
++	assert step["state"] != "done" and not step["facts_ok"]
+ 
+ 
+ @check("guided check-in: who assigned the room, issued keys and did each step is recorded (and a later move too)")
+@@ -15305,7 +15333,7 @@
+ 		           t336, t_month_end_bill_terms, t_booking_links_open_the_booking, t225, t226, t227,
+ 		           t228, t229, t230, t340, t341, t342,
+ 		           t343, t344, t_checkout_three_decimals, t_levy_three_decimals, t_till_three_decimals, t_money_digits_in_messages,
+-		           t350, t351, t352, t_hotel_phones, t353, t354, t355, t389, t356,
++		           t350, t351, t_tongxin_review, t352, t_hotel_phones, t353, t354, t355, t389, t356,
+ 		           t360, t361, t362, t363, t364, t365,
+ 		           t370, t371, t372, t373, t374, t375, t376,
+ 		           t217, t260, t261, t262, t263, t264,
+diff --git a/kamra/settings.py b/kamra/settings.py
+--- a/kamra/settings.py
++++ b/kamra/settings.py
+@@ -903,7 +903,7 @@
+ 	"""The value of one registry setting for a property, or its default.
+ 	Safe to call from anywhere (scheduler, hooks) - never raises on a
+ 	missing property or row."""
+-	_, spec = SETTINGS[key]
++	spec = SETTINGS[key][1]
+ 	fallback = _default(property, spec) if default is None else default
+ 	if not property:
+ 		return fallback
+@@ -916,6 +916,8 @@
+ 			name = _turnover_name(property)
+ 			val = frappe.db.get_value("Turnover Profile", name, key) if name else None
+ 	except Exception:
++		if key == "door_lock_adapter":
++			frappe.throw(_("Door lock configuration unavailable. Check this stay before issuing a key."))
+ 		return fallback
+ 	if val is None or val == "":
+ 		return fallback
+@@ -998,7 +1000,20 @@
+ 
+ # --- endpoints ---------------------------------------------------------------
+ 
++def _door_lock_spec(spec: S) -> S:
++	"""Only the explicitly registered, inert review adapter is a new choice."""
++	if spec.key != "door_lock_adapter" or "tongxin" in spec.options:
++		return spec
++	from dataclasses import replace
++	from kamra.door_lock import TongxinReviewAdapter, registered_adapters
++	if registered_adapters().get("tongxin") is not TongxinReviewAdapter:
++		return spec
++	return replace(spec, options=(*spec.options, "tongxin"),
++	               hint="Tongxin is for offline review only. It cannot issue or revoke keys. Manual uses the hotel's encoder.")
++
++
+ def _spec_json(s: S, property: str | None = None) -> dict:
++	s = _door_lock_spec(s)
+ 	d = {"key": s.key, "label": s.label, "type": s.type, "default": _default(property, s),
+ 	     "hint": s.hint, "store": s.store}
+ 	for k in ("options", "options_source", "min", "max", "unit"):
+@@ -1061,6 +1076,8 @@
+ 
+ 
+ def _validate(spec: S, val):
++	if spec.key == "door_lock_adapter" and val == "tongxin":
++		spec = _door_lock_spec(spec)
+ 	if spec.type == "check":
+ 		return 1 if val in (1, "1", True, "true") else 0
+ 	if spec.type == "number":
+diff --git a/kamra/sop.py b/kamra/sop.py
+--- a/kamra/sop.py
++++ b/kamra/sop.py
+@@ -681,7 +681,10 @@
+ 
+ 	elif key == "keys":
+ 		keys = context.get("keys") or {}
+-		if keys.get("count"):
++		if keys.get("adapter") == "tongxin":
++			facts = False
++			tip = _("Tongxin key issuance not verified. Check the original operation. Do not issue again.")
++		elif keys.get("count"):
+ 			tip = _("{0} key(s) issued.").format(keys.get("count"))
+ 
+ 	elif key == "stay_info":
