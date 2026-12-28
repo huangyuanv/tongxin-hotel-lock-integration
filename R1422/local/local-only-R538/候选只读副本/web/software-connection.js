@@ -558,6 +558,7 @@ function 会话失效留痕(原因,追加){
 // Capping controls by the route never grants a card permission. A current,
 // operation-specific preview and all original server checks remain required.
 let 同欣入口='unknown';
+let 同欣入口复核轮=Symbol();
 function 同欣入口判定(raw){
  if(raw?.ready!==true)return 'unknown';
  if(raw.frontdeskMode==='query-only')return 'query-only';
@@ -584,15 +585,26 @@ function 同欣入口提示(){
   default:return '未核实当前入口权限，入住保存及发卡已停用。请核对前台和服务版本。';
  }
 }
+function 同欣停用原预览(本轮){
+ if(本轮.入口允许确认===true&&!本轮.证据已提交)本轮.提示='原预览已失效，未发送确认。';
+ 本轮.入口允许确认=false;本轮.确认勾选=null;
+}
 async function 复核同欣入口(仍当前){
- const identity=auth,epoch=sessionEpoch52;
+ const identity=auth,epoch=sessionEpoch52,turn=Symbol();
+ 同欣入口复核轮=turn;
  let mode='unknown';
  try{
   const res=await fetch('/api/product/readiness',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
   if(res.status===200)mode=同欣入口判定(await res.json());
  }catch{/* Unknown or unavailable must never enable a business action. */}
- if(auth!==identity||epoch!==sessionEpoch52||!仍当前())return false;
+ // A later probe supersedes this one even while its response is pending.
+ if(turn!==同欣入口复核轮||auth!==identity||epoch!==sessionEpoch52||!仍当前())return false;
  同欣入口=mode;
+ // Record a veto when observed. A subsequent business response is not a new consent.
+ if(mode!=='business'&&发卡?.房锁证据){
+  同欣停用原预览(发卡);
+  if(!busy&&$('preview-dialog')?.open&&$('db-issue-card-body'))绘制发卡();
+ }
  return true;
 }
 
@@ -1362,7 +1374,7 @@ function 同欣所选房间(主房,附加=[]){
  if(!Number.isSafeInteger(主房)||主房<1||!Array.isArray(附加)||ids.length>4||ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(ids).size!==ids.length)throw Error('请选择最多3个附加房间，加上入住房间合计最多4个。');
  return Object.freeze(ids);
 }
-function 同欣单房当前(本轮,身份,体){return !本轮.刷新中&&发卡===本轮&&auth===身份&&发卡有效()&&rows.some(r=>r.roomId===本轮.roomId&&r.roomNo===本轮.roomNo&&r.state==='occupied'&&
+function 同欣单房当前(本轮,身份,体){return $('preview-dialog')?.open===true&&!本轮.刷新中&&发卡===本轮&&auth===身份&&发卡有效()&&rows.some(r=>r.roomId===本轮.roomId&&r.roomNo===本轮.roomNo&&r.state==='occupied'&&
  r.stayId===本轮.预期入住&&r.revision===本轮.预期版本&&r.arrival===本轮.预期到店&&r.departure===本轮.预期离店)&&document.getElementById('db-issue-card-body')===体&&体?.isConnected!==false;}
 function 同欣客卡状态摘要(回,房,号){
  if(回?.operationId?.toLowerCase()!==号.toLowerCase())throw Error('操作号回执不匹配');
@@ -1428,16 +1440,29 @@ function 同欣客卡状态挂载(体){
 }
 
 function 同欣有效期限(v){if(typeof v!=='string')return -Infinity;const t=Date.parse(v);return Number.isFinite(t)?t:-Infinity;}
+// Keep a detached button from acting on the next dialog or the next operation.
+function 同欣绑定按钮(体,按钮,勾选,动作){
+ const 本轮=发卡,身份=auth,代=sessionEpoch52,窗=$('preview-dialog');
+ const 证=本轮.房锁证据,当=本轮.已读,结算=本轮.同欣结算;
+ const 在位=节点=>体.contains(节点)&&document.getElementById(节点.id)===节点;
+ 按钮.onclick=()=>{
+  if(busy||按钮.disabled||!在位(按钮)||代!==sessionEpoch52||发卡!==本轮||auth!==身份||
+     !窗?.open||$('preview-dialog')!==窗||!窗.contains(体)||$('db-issue-card-body')!==体||
+     本轮.房锁证据!==证||本轮.已读!==当||本轮.同欣结算!==结算)return;
+  if(勾选&&(!在位(勾选)||勾选.disabled||!勾选.checked||同欣入口!=='business'||本轮.入口允许确认!==true))return;
+  return 动作();
+ };
+}
 function 绘制同欣发卡(体){
  if(发卡.房锁证据&&!发卡.证据已提交&&同欣有效期限(发卡.房锁证据.confirmationDeadline)<=Date.now()){
   发卡.房锁证据=null;发卡.确认勾选=null;发卡.提示='准备回执已过期，请重新准备。';
  }
  const 证=发卡.房锁证据,当=发卡.已读,锁定=发卡.同欣已提交===true,过期=当&&同欣有效期限(当.confirmationDeadline)<=Date.now();
- if(证&&同欣入口!=='business'){发卡.入口允许确认=false;发卡.确认勾选=null;}
+ if(证&&同欣入口!=='business')同欣停用原预览(发卡);
  const 可确认=发卡.入口允许确认===true&&证?.executionEnabled===true;
  const 可准备=同欣入口可准备()&&!发卡.准备受限;
  const 受限=同欣入口!=='business'||发卡.准备受限||证&&!可确认;
- const 入口说明=证?'当前仅可预览，不能确认或读写卡。':
+ const 入口说明=发卡.证据已提交?'本次入口受限，不能继续读写卡。':证?'当前仅可预览，不能确认或读写卡。':
   发卡.准备受限?'当前未开放发卡准备，不能确认或读写卡。':同欣入口提示();
  const 保存提示=发卡.场景==='checkin'?'入住已保存，请勿重复办理。':'';
  const 读好=当?.单房已明确读卡===true,可读=当?.explicitCardReadRequired===true&&!发卡.同欣读卡已尝试&&!过期&&!锁定;
@@ -1447,8 +1472,8 @@ function 绘制同欣发卡(体){
  '<p>本次读写入口已关闭，请保留操作号核对。</p>':当?
  '<p>操作号 '+esc(当.operationId)+'</p><p>授权房间 '+esc(发卡.roomNo)+'；有效期至 '+esc(时刻(发卡.目标))+'。</p>'+
  (过期?'<p>本次确认已过期，读写入口已关闭。</p>':读好?
- '<p>已取得本次客人卡读取回执；不显示卡号，不据此认定实体写卡成功。请保持同一张卡。</p><label><input type="checkbox" id="db-issue-consent">本人在场，已核对房间与有效期，明确同意本次写卡</label><button id="db-issue-confirm" disabled>确认写入本次客人卡</button>':
- 可读?'<p>上下文准备完成，尚未读取卡片。</p><label><input type="checkbox" id="db-issue-read-consent">本人在场，已放好本次客人卡，明确同意读取这张卡</label><button id="db-issue-explicit-read" disabled>确认读取这张客人卡</button>':'<p>未取得有效独立读卡回执，写卡入口保持关闭；本轮不重复读取。</p>'):
+ '<p>已取得本次客人卡读取回执；不显示卡号，不据此认定实体写卡成功。请保持同一张卡，核对本房与有效期，再单独确认写卡。</p><label><input type="checkbox" id="db-issue-consent">本人在场，已核对房间与有效期，明确同意本次写卡</label><button id="db-issue-confirm" disabled>确认写入本次客人卡</button>':
+ 可读?'<p>上下文准备完成，尚未读取卡片。下一步须本人单独确认读卡。</p><label><input type="checkbox" id="db-issue-read-consent">本人在场，已放好本次客人卡，明确同意读取这张卡</label><button id="db-issue-explicit-read" disabled>确认读取这张客人卡</button>':'<p>未取得有效独立读卡回执，写卡入口保持关闭；本轮不重复读取。</p>'):
  证?'<p>准备操作号 '+esc(证.operationId)+'</p><p>原房间 '+esc(证.roomNo)+'；本地门锁记录编号 '+esc(证.localDeviceId)+'；既有发卡器记录编号 '+esc(证.localIssuerId)+'；单房客人卡有效期至 '+esc(时刻(证.expiresAt))+'。</p>'+(可确认?'<p>请按酒店实际设备记录核实房锁对应；编号不能代替实体核验。此确认不读卡、不写卡、不重新关联设备。</p>':'')+(!可确认?'<button disabled>确认房锁与单房策略</button>':!发卡.证据已提交&&同欣有效期限(证.confirmationDeadline)>Date.now()?'<label><input type="checkbox" id="db-evidence-consent">本人已核实上述房锁对应与本次单房客人卡策略</label><button id="db-evidence-confirm" disabled>确认房锁与单房策略</button>':'<p>本次预览已锁定，不能重复确认。读写入口关闭。</p>'):
  (受限?'':'<p>先核对服务端的当前入住、房间授权、既有发卡器绑定与受控宿主。未取得有效准备回执前，读卡和写卡均关闭。</p>')+
  '<button id="db-issue-prepare"'+(busy||发卡.刷新中||!可准备?' disabled':'')+'>'+(受限?'请求本房预览（不读写卡）':'准备本房发卡（不读写卡）')+'</button>')+
@@ -1456,7 +1481,7 @@ function 绘制同欣发卡(体){
  const 证同=document.getElementById('db-evidence-consent'),证认=document.getElementById('db-evidence-confirm');if(证同&&证认){
   证同.checked=发卡.确认勾选===证;
   const 本轮=发卡,身份=auth;
-  const 同步确认=()=>{证认.disabled=!!busy||同欣入口!=='business'||本轮.确认勾选!==证||!证同.checked||同欣有效期限(证.confirmationDeadline)<=Date.now();};
+  const 同步确认=()=>{证认.disabled=!!busy||同欣入口!=='business'||本轮.入口允许确认!==true||本轮.确认勾选!==证||!证同.checked||同欣有效期限(证.confirmationDeadline)<=Date.now();};
   同步确认();
   证同.onchange=async event=>{
    const current=()=>本轮.房锁证据===证&&同欣单房当前(本轮,身份,体)&&证同===document.getElementById('db-evidence-consent');
@@ -1470,16 +1495,23 @@ function 绘制同欣发卡(体){
    busy=false;
    if(!current())return;
    解锁对话();证同.disabled=false;
-   if(!checked||同欣入口!=='business'||roomReviewPending.has(本轮.roomId)||同欣有效期限(证.confirmationDeadline)<=Date.now()){
+   if(!checked||同欣入口!=='business'||本轮.入口允许确认!==true||roomReviewPending.has(本轮.roomId)||同欣有效期限(证.confirmationDeadline)<=Date.now()){
     本轮.入口允许确认=false;本轮.提示='入口受限或预览失效，未发送确认。请核对原操作。';绘制发卡();return;
    }
    本轮.确认勾选=证同.checked?证:null;同步确认();
   };
-  证认.onclick=()=>{if(发卡?.房锁证据===证&&证同===document.getElementById('db-evidence-consent'))return 同欣单房证据确认();};
+  同欣绑定按钮(体,证认,证同,同欣单房证据确认);
  }
- const 准=document.getElementById('db-issue-prepare');if(准&&可准备)准.onclick=同欣单房准备;
- const 读同=document.getElementById('db-issue-read-consent'),读=document.getElementById('db-issue-explicit-read');if(读同&&读){读同.onchange=()=>{读.disabled=!!busy||!读同.checked||同欣有效期限(当.confirmationDeadline)<=Date.now();};读.onclick=同欣单房明确读卡;}
- const 同=document.getElementById('db-issue-consent'),认=document.getElementById('db-issue-confirm');if(同&&认){同.onchange=()=>{认.disabled=!!busy||!同.checked||同欣有效期限(当.confirmationDeadline)<=Date.now();};认.onclick=发卡确认;}
+ const 准=document.getElementById('db-issue-prepare');
+ if(准&&可准备)同欣绑定按钮(体,准,null,同欣单房准备);
+ for(const [选项,按钮,动作] of [
+  ['db-issue-read-consent','db-issue-explicit-read',()=>同欣单房明确读卡()],
+  ['db-issue-consent','db-issue-confirm',()=>发卡确认()]
+ ]){
+  const 同=document.getElementById(选项),认=document.getElementById(按钮);if(!同||!认)continue;
+  同.onchange=()=>{认.disabled=!!busy||!同.checked||同欣有效期限(当.confirmationDeadline)<=Date.now();};
+  同欣绑定按钮(体,认,同,动作);
+ }
  if(!受限)同欣结算挂载(体);
  if(!同欣入口可入住())return;
  体.insertAdjacentHTML('beforeend','<section aria-label="本房客卡操作记录查询"><h4>查询本次客卡操作记录（不读写卡）</h4><p>请输入原操作号；只查询本房现有记录，不重新发行、不自动核验实体卡。</p><input id="db-guest-operation-id" aria-label="客卡操作号" value="'+esc(发卡.客卡查询号||'')+'"><button id="db-guest-operation-query"'+(busy?' disabled':'')+'>查询操作记录</button><button id="db-guest-operation-guidance"'+(!发卡.客卡指导上下文?' disabled':'')+'>查看当前本地指导</button><p id="db-guest-operation-status" role="status">'+esc(发卡.客卡查询提示||'尚未查询客卡操作记录。')+'</p><p id="db-guest-local-guidance" role="status"></p></section>');
@@ -1518,13 +1550,14 @@ async function 同欣单房准备(){
   if(!已核||!同欣入口可准备()||roomReviewPending.has(本轮.roomId)){
    本轮.准备受限=true;本轮.提示='入口或住单尚未核实，未发送准备请求。';return;
   }
-  const 入口可确认=原入口==='business'&&同欣入口==='business';
+  const 原可确认=原入口==='business'&&同欣入口==='business',准备时复核轮=同欣入口复核轮;
   const requestRef=crypto.randomUUID();const 回=await api(卡路径()+'/evidence-preview',{roomId:本轮.roomId,requestRef,expectedStayId:本轮.预期入住,expectedRevision:本轮.预期版本});if(!同欣单房当前(本轮,身份,体))return;
   if(回?.phase==='prepared'&&同欣有效期限(回.expiresAt)!==Date.parse(本轮.预期离店))throw Error('有效期与当前住单不一致，请核对房态。');
   if(回?.requestRef!==requestRef||!distinctPreviewRef(requestRef,回?.operationId)||!distinctPreviewRef(requestRef,回?.previewRef)||回?.phase!=='prepared'||回.roomNo!==本轮.roomNo||!distinctPreviewRef(回.previewRef,回.operationId)||回?.roomId!==本轮.roomId||typeof 回.roomNo!=='string'||!回.roomNo||!Number.isSafeInteger(回.localDeviceId)||回.localDeviceId<1||!Number.isSafeInteger(回.localIssuerId)||回.localIssuerId<1||typeof 回.operationId!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(回.operationId)||回.policyKind!=='new-guest-offline-issue'||Date.parse(回.expiresAt)!==Date.parse(本轮.预期离店)||typeof 回.executionEnabled!=='boolean'||回.requiresConfirmation!=='CONFIRM_ROOM_LOCK_AND_SINGLE_GUEST_POLICY'||!Number.isFinite(同欣有效期限(回.confirmationDeadline))||同欣有效期限(回.confirmationDeadline)<=Date.now())throw Error('未取得可核对房锁证据；可信房锁、既有绑定、租户或会话来源未就绪。');
   if(回.executionEnabled&&(typeof 本轮.预期到店!=='string'||!(Date.parse(本轮.预期到店)<Date.parse(本轮.预期离店))||
      Date.parse(本轮.预期离店)<=Date.now()||同欣有效期限(回.confirmationDeadline)>Date.now()+120000))throw Error('住单起止时间未核实，请刷新房态。');
   // An operation can lose its offer, but a limited preview must never be upgraded.
+  const 入口可确认=原可确认&&同欣入口==='business'&&准备时复核轮===同欣入口复核轮;
   if(入口可确认&&回.executionEnabled){
    const 已复核=await 复核同欣入口(当前);if(!当前())return;
    if(!已复核){本轮.准备受限=true;本轮.提示='会话已变化，不能沿用本次预览。';return;}
@@ -1559,37 +1592,37 @@ async function 同欣单房证据确认(){
      同欣有效期限(回.confirmationDeadline)>同欣有效期限(证.confirmationDeadline))throw Error('预览不一致');
   const 当=同欣预览核对(回,{...本轮,附加房间:[]});
   if(当.operationId!==证.operationId||回.cardEvidence?.explicitCardReadRequired!==true||当.roomIds.length!==1)throw Error('证据确认回执与本操作不一致');
-  本轮.已读={...当,explicitCardReadRequired:true,单房已明确读卡:false};同欣建立结算(本轮,当,身份,体);本轮.同欣读卡已尝试=false;本轮.提示='本操作的证据确认及宿主准备回执已核对。下一步须本人单独确认读卡。';
+  本轮.已读={...当,explicitCardReadRequired:true,单房已明确读卡:false};同欣建立结算(本轮,当,身份,体);本轮.同欣读卡已尝试=false;本轮.提示='本操作的证据确认及宿主准备回执已核对。';
  }catch(e){if(同欣单房当前(本轮,身份,体))本轮.提示=e?.previewHold==='query_only_route_disabled'?'当前入口仅支持查询，未进入发卡流程，无需放卡。':e?.previewHold==='tongxin_preview_disabled'?'本机未启用实体发卡，请勿重复提交。':e?.previewHold==='tongxin_preview_scope_hold'?'当前版本未开放发卡预约，请勿重复提交。':'本次证据确认未取得完整回执；读写入口关闭，不自动重试。请按操作号核查。';}
  finally{if(busy===owner)busy=false;if(同欣单房当前(本轮,身份,体)){解锁对话();绘制发卡();}}
 }
 async function 同欣单房明确读卡(){
- if(同欣入口!=='business'||busy||!发卡有效()||!document.getElementById('db-issue-read-consent')?.checked)return;
+ if(同欣入口!=='business'||busy||!发卡有效()||发卡.入口允许确认!==true||!document.getElementById('db-issue-read-consent')?.checked)return;
  const 本轮=发卡,身份=auth,体=document.getElementById('db-issue-card-body'),当=本轮.已读;
  if(!体||!同欣单房当前(本轮,身份,体)||当?.explicitCardReadRequired!==true||本轮.同欣读卡已尝试||本轮.同欣已提交||typeof 当.confirmationDeadline!=='string'||!Number.isFinite(同欣有效期限(当.confirmationDeadline))||同欣有效期限(当.confirmationDeadline)<=Date.now())return;
  本轮.同欣读卡已尝试=true;const owner={operation:'同欣明确读卡'};busy=owner;锁对话();本轮.提示='正在按本次确认读取客人卡，尚未提交写卡。';绘制发卡();
  try{
   const 当前=()=>busy===owner&&同欣单房当前(本轮,身份,体)&&本轮.已读===当;
   const 已核=await 复核同欣入口(当前);if(!当前())return;
-  if(!已核||同欣入口!=='business'||roomReviewPending.has(本轮.roomId)||同欣有效期限(当.confirmationDeadline)<=Date.now()){
+  if(!已核||同欣入口!=='business'||本轮.入口允许确认!==true||roomReviewPending.has(本轮.roomId)||同欣有效期限(当.confirmationDeadline)<=Date.now()){
    本轮.入口允许确认=false;本轮.提示='入口受限或确认失效，未请求读卡。请核对原操作。';return;
   }
   const 回=await api(卡路径()+'/read-guest-card',{operationId:当.operationId,confirmation:'READ_CURRENT_GUEST_CARD'});if(!同欣单房当前(本轮,身份,体))return;
   同欣读卡回执核对(回);
   const deadline=Math.min(同欣有效期限(当.confirmationDeadline),回.validUntil);if(!Number.isSafeInteger(deadline)||deadline<=Date.now())throw Error('本次读卡确认已过期');
-  本轮.已读={...当,单房已明确读卡:true,confirmationDeadline:new Date(deadline).toISOString()};本轮.提示='读卡回执已核对。请核对本房与有效期，再单独确认写卡。';
+  本轮.已读={...当,单房已明确读卡:true,confirmationDeadline:new Date(deadline).toISOString()};本轮.提示='读卡回执已核对。';
  }catch{if(同欣单房当前(本轮,身份,体))本轮.提示='未取得有效读卡回执，写卡入口关闭；不自动重新读卡，也未提交写卡。';}
  finally{if(busy===owner)busy=false;if(同欣单房当前(本轮,身份,体)){解锁对话();绘制发卡();}}
 }
 async function 同欣发卡确认(当){
- if(同欣入口!=='business'||busy||!发卡有效()||当!==发卡.已读||当?.单房已明确读卡!==true||!document.getElementById('db-issue-consent')?.checked||(typeof 当.confirmationDeadline!=='string'||!Number.isFinite(同欣有效期限(当.confirmationDeadline))||同欣有效期限(当.confirmationDeadline)<=Date.now())||发卡.同欣已提交)return;
+ if(同欣入口!=='business'||busy||!发卡有效()||发卡.入口允许确认!==true||当!==发卡.已读||当?.单房已明确读卡!==true||!document.getElementById('db-issue-consent')?.checked||(typeof 当.confirmationDeadline!=='string'||!Number.isFinite(同欣有效期限(当.confirmationDeadline))||同欣有效期限(当.confirmationDeadline)<=Date.now())||发卡.同欣已提交)return;
  const 本轮=发卡,身份=auth,体=document.getElementById('db-issue-card-body');if(!体)return;
  if(!同欣单房当前(本轮,身份,体)||!本轮.同欣结算||本轮.同欣结算.expected.operationId!==当.operationId)return;
  const owner={operation:'同欣明确写卡'};let 记录待核=false,明确未发送=false;
  const 同欣结算=本轮.同欣结算;
  const 当前=()=>busy===owner&&同欣单房当前(本轮,身份,体)&&本轮.已读===当&&本轮.同欣结算===同欣结算;
  busy=owner;锁对话();本轮.提示='正在核对入口，尚未提交写卡。';绘制发卡();
- if(!await 复核同欣入口(当前)||!当前()||同欣入口!=='business'||roomReviewPending.has(本轮.roomId)||同欣有效期限(当.confirmationDeadline)<=Date.now()){
+ if(!await 复核同欣入口(当前)||!当前()||同欣入口!=='business'||本轮.入口允许确认!==true||roomReviewPending.has(本轮.roomId)||同欣有效期限(当.confirmationDeadline)<=Date.now()){
   if(busy===owner){
    busy=false;
    if(同欣单房当前(本轮,身份,体)){
@@ -3790,7 +3823,7 @@ function 同欣建立结算(本轮,当,身份,体){
    const owner={operation:'同欣明确结算'},当前=()=>busy===owner&&同欣单房当前(本轮,身份,体);
    busy=owner;锁对话();绘制发卡();
    try{
-    if(!await 复核同欣入口(当前)||!当前()||同欣入口!=='business'){
+    if(!await 复核同欣入口(当前)||!当前()||同欣入口!=='business'||本轮.入口允许确认!==true){
      本轮.入口允许确认=false;throw Error('当前入口未核实');
     }
     return await api(卡路径()+suffix,body);
@@ -3802,7 +3835,20 @@ function 同欣结算挂载(体){
  const control=发卡?.同欣结算;if(!control)return;const state=control.snapshot();
  体.insertAdjacentHTML('beforeend','<section aria-label="本操作授权读回与结束"><h4>本操作授权核验</h4><p>操作号 '+esc(control.expected.operationId)+'；原房间 '+esc(control.expected.roomNo)+'；原入住 '+esc(时刻(control.expected.arrivalAt))+'；原离店 '+esc(时刻(control.expected.departureAt))+'。</p><p role="status">'+esc(state.message)+'</p>'+
  (state.ended||state.cancelled?'':'<p>制卡后请拿起同一张卡再放好，等待约3秒。以下读取不写卡。</p><label><input type="checkbox" id="tx-readback-consent">本人在场，已重新放好同一张卡，明确同意本次授权读回</label><button id="tx-readback" disabled>明确读取本卡授权一次</button>'+ (state.canClose?'<label><input type="checkbox" id="tx-close-consent">已核对本次101授权，明确确认结束本操作</label><button id="tx-close" disabled>确认结束本操作并保留历史</button>':'')+(state.canCancel?'<label><input type="checkbox" id="tx-cancel-consent">明确取消本操作；仅服务端证明未发送时生效</label><button id="tx-cancel" disabled>确认取消明确未发送的操作</button>':''))+'</section>');
- for(const [name,allowed,action]of [['readback',state.canReadback,()=>control.readback()],['close',state.canClose,()=>control.close()],['cancel',state.canCancel,()=>control.cancel()]]){const check=document.getElementById('tx-'+name+'-consent'),button=document.getElementById('tx-'+name);if(!check||!button)continue;check.disabled=!!busy||!allowed;check.onchange=()=>{button.disabled=!!busy||!allowed||!check.checked};button.onclick=async()=>{if(busy||button.disabled||!check.checked)return;button.disabled=true;check.checked=false;try{await action()}catch{};};}
+ for(const [name,allowed,action] of [
+  ['readback',state.canReadback,()=>control.readback()],
+  ['close',state.canClose,()=>control.close()],
+  ['cancel',state.canCancel,()=>control.cancel()]
+ ]){
+  const check=document.getElementById('tx-'+name+'-consent'),button=document.getElementById('tx-'+name);
+  if(!check||!button)continue;
+  check.disabled=!!busy||!allowed;
+  check.onchange=()=>{button.disabled=!!busy||!allowed||!check.checked;};
+  同欣绑定按钮(体,button,check,async()=>{
+   button.disabled=true;check.checked=false;
+   try{await action()}catch{/* Reconciliation retains the pending result and publishes its own message. */}
+  });
+ }
 }
 
 

@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>同欣 #3 · 旧回调及迟到回执核对</title>
+<style>
+body{max-width:74rem;margin:2rem auto;padding:0 1rem;font:16px/1.6 system-ui,sans-serif;color:#123}
+pre{white-space:pre-wrap}dialog{max-width:40rem}#fixture{display:none}
+</style>
+<h1>同欣 #3 · 旧回调及迟到回执核对</h1>
+<p>仅使用合成住单与页面内模拟响应。统计前台请求意图，不连接业务服务、数据库或设备。</p>
+<p>各列依次为入口状态、入住保存、房态读取、预览、证据确认、读卡、写卡提交、授权读回、房态复核列表。旧动作增量单列，不含建立场景与新按钮正对照。</p>
+<pre id="report">核对中…</pre>
+<div id="fixture">
+ <div class="demo-banner"></div><div class="preview-pill"></div><div class="date"></div><div class="hotel-switch"></div>
+ <button class="profile"></button><div class="brand"></div><nav id="platform-nav"></nav><p id="breadcrumb"></p>
+ <div id="assist-fab"></div><div id="assist-drawer"></div><main></main>
+</div>
+<dialog id="preview-dialog"><div class="tiny-label">仅合成数据</div><h2 id="dialog-title"></h2>
+<button id="dialog-close">关闭窗口</button><div id="dialog-body"></div>
+<button id="dialog-cancel">返回</button><button id="dialog-confirm">确认</button></dialog>
+<script>
+window.当前卡务厂商='tongxin'
+window.fetch=async()=>{throw Error('外部请求已禁用')}
+window.addEventListener('error',event=>{window.__pageCheck={error:event.message,at:event.lineno}})
+</script>
+<script src="./local/local-only-R538/候选只读副本/web/software-connection.js"></script>
+<script>
+;(async function(){
+ const phases=[
+  ['db-issue-prepare',null,'evidence-preview'],
+  ['db-evidence-confirm','db-evidence-consent','evidence-confirm'],
+  ['db-issue-explicit-read','db-issue-read-consent','read-guest-card'],
+  ['db-issue-confirm','db-issue-consent','confirm'],
+  ['tx-readback','tx-readback-consent','readback-issued-authorization']
+ ]
+ const names=['readiness','transition','rooms',...phases.map(p=>p[2]),'reviews']
+ const modes=['unknown','query-only','preview-only']
+ const allow={ready:true,frontdeskMode:'business',bindingOnly:false,hostConfigured:true,physicalExecutionConfigured:true,
+  cardExecutionEnabled:true,automaticCardActions:false,manufacturerAuthenticated:true,hardwareConnectionVerified:true,
+  reservationGate:true,writeScopeGate:true,prewriteBlock:null}
+ const ensure=(ok,reason)=>{if(!ok)throw Error(reason)}
+ const tick=()=>new Promise(r=>setTimeout(r,0))
+ async function until(predicate){
+  for(let i=0;i<160;i++){await tick();if(predicate())return}
+  throw Error('未等到预期状态')
+ }
+ const settle=()=>until(()=>!busy&&!发卡?.同欣结算?.snapshot()?.pending)
+ const elem=id=>{const el=$(id);ensure(el&&!el.disabled,'控件不可用 '+id);return el}
+ const reply=data=>new Response(JSON.stringify(data),{status:200,headers:{'content-type':'application/json'}})
+ const counts=events=>names.map(k=>events.filter(x=>x===k).length)
+ const cases=[]
+ for(const mode of modes){
+  for(const step of [1,2,3]){
+   cases.push(['replace',step,mode],['recover',step,mode],['late',step,mode])
+  }
+  cases.push(['late',0,mode])
+  for(const step of [0,1,2,3])cases.push(['receipt',step,mode])
+ }
+ for(const step of [0,1,2,3,4])cases.push(['closed',step,'business'],['redraw',step,'business'])
+ const output=[],fail=[],results=[]
+ for(const entry of ['checkin','room'])for(const [kind,step,mode] of cases){
+  const [button,consent,target]=phases[step]
+  const tag=[entry,kind,mode,target].join('/')
+  const events=[],stale=[],fresh=[],errors=[]
+  const record={tag,events,stale,fresh,errors}
+  results.push(record)
+  const iso=offset=>new Date(Date.now()+offset).toISOString().slice(0,16)+':00.000Z'
+  const start=iso(-3600000),end=iso(3600000)
+  const local=t=>new Date(Date.parse(t)+28800000).toISOString().slice(0,16)
+  const room={roomId:176,roomNo:'101',state:'occupied',revision:4,guestLabel:'合成',stayId:'test-stay',arrival:start,departure:end}
+  let saved=entry==='room',scope=allow,op,ref,request,hold,release
+  const check=(ok,message)=>{if(!ok)errors.push(message)}
+  try{
+   if($('preview-dialog').open)$('preview-dialog').close()
+   auth={hotelId:53,token:'test-only'};busy=false;发卡=null;roomReviewPending.clear()
+   window.fetch=async(path,options={})=>{
+    const key=path.split('/').at(-1)
+    events.push(key)
+    check((options.method||'GET')===(['rooms','readiness','reviews'].includes(key)?'GET':'POST'),'请求方式 '+key)
+    const body=options.body&&JSON.parse(options.body),snapshot=scope
+    if(hold===key){
+     hold=null
+     await new Promise(resolve=>{release=resolve})
+    }
+    if(key==='readiness'&&path==='/api/product/readiness')return reply(snapshot)
+    check(path.startsWith('/api/hotels/53/'),'意外请求')
+    if(key==='reviews')return reply({items:[]})
+    if(key==='rooms')return reply({items:[saved?room:{...room,state:'available',stayId:null,arrival:null,departure:null,guestLabel:null,revision:3}]})
+    if(key==='transition'){
+     ensure(!saved&&body.action==='checkin'&&body.roomId===176&&body.revision===3,'重复保存或住单错误')
+     saved=true;return reply({eventId:'test-only-event'})
+    }
+    if(key==='evidence-preview'){
+     ensure(saved&&body.expectedStayId===room.stayId&&body.expectedRevision===4&&body.roomId===176&&body.requestRef,'住单关联')
+     request=body.requestRef;op=crypto.randomUUID();ref=crypto.randomUUID()
+     return reply({phase:'prepared',requestRef:request,operationId:op,previewRef:ref,roomNo:'101',roomId:176,
+      localDeviceId:7,localIssuerId:29,policyKind:'new-guest-offline-issue',expiresAt:end,executionEnabled:true,
+      requiresConfirmation:'CONFIRM_ROOM_LOCK_AND_SINGLE_GUEST_POLICY',confirmationDeadline:isoDeadline(60000)})
+    }
+    check(body?.operationId===op,'操作关联')
+    if(key==='evidence-confirm'){
+     check(body?.previewRef===ref&&body?.requestRef===request,'预览关联')
+     return reply({operationId:op,previewRef:ref,mode:'issue',vendor:'tongxin',roomId:176,roomNo:'101',roomIds:[176],
+      authorizationRooms:[{roomId:176,roomNo:'101'}],expiresAt:end,confirmationDeadline:isoDeadline(48000),
+      cardEvidence:{firstIssueContextBound:false,explicitCardReadRequired:true},physicalCardWrittenVerified:false,physicalDoorOpenedVerified:false})
+    }
+    if(key==='read-guest-card')return reply({state:'guest-card-read-current',validUntil:Date.now()+45000,cardNumberOmitted:true,automaticRetry:false})
+    if(key==='confirm')return reply({operationId:op,roomId:176,roomIds:[176],vendor:'tongxin',state:'needs_review',
+     reason:'issue-business-accepted',businessAccepted:true,requestNotSent:false,cardMayBeModified:true,retryAllowed:false,
+     physicalCardWrittenVerified:false,physicalDoorOpenedVerified:false})
+    if(key==='readback-issued-authorization')return reply({known:false})
+    throw Error('未定义的请求')
+   }
+   function isoDeadline(ms){return new Date(Date.now()+ms).toISOString()}
+   const probe=async mode=>{
+    scope=mode==='business'?allow:mode==='unknown'?{ready:true}:{ready:true,frontdeskMode:mode}
+    ensure(await 复核同欣入口(()=>true)&&同欣入口===mode,'未取得指定入口状态')
+   }
+   await probe('business')
+   rows=(await api('/api/hotels/53/frontdesk/rooms')).items
+   renderRooms()
+   const openRoom=()=>document.querySelector('[data-db-issue]').click()
+   if(entry==='checkin'){
+    document.querySelector('[data-db-checkin]').click()
+    $('db-guest').value='合成';$('db-arrival').value=local(start);$('db-departure').value=local(end)
+    elem('dialog-confirm').click();await settle()
+   }else openRoom()
+   ensure(发卡?.场景===entry,'入口错误')
+   async function arm(){
+    for(let i=0;i<=step;i++){
+     const [action,box,key]=phases[i]
+     if(box){
+      ensure($(action)?.disabled&&!elem(box).checked,'必须逐次勾选 '+action)
+      elem(box).click();await settle()
+     }
+     const node=elem(action)
+     if(i===step)return node
+     const since=events.length
+     node.click();await settle()
+     ensure(events.slice(since).filter(k=>k!=='readiness').join()===key,'前置动作 '+key)
+    }
+   }
+   const old=await arm(),callback=old.onclick,first=发卡,firstOp=op
+   ensure(typeof callback==='function','缺少回调')
+   const invoke=async label=>{
+    const since=events.length
+    await callback.call(old);old.click();await settle()
+    const delta=events.slice(since)
+    stale.push(...delta)
+    check(!delta.length,label+' '+delta.join(','))
+   }
+   async function freshControl(live){
+    ensure($(button)===live&&live.isConnected&&!live.disabled&&(!consent||elem(consent).checked),'当前操作被旧回调改变')
+    const since=events.length
+    live.click();live.click();await settle()
+    fresh.push(...events.slice(since))
+    check(fresh.filter(k=>k!=='readiness').join()===target,'新按钮应只发一次')
+   }
+   if(kind==='replace'){
+    // First retain both the node and its function across a denial and redraw.
+    await probe(mode);绘制发卡()
+    ensure(!old.isConnected,'旧按钮仍在页面')
+    await invoke('降级期间')
+    await probe('business');绘制发卡()
+    await invoke('恢复原轮')
+    check(!$(button)||$(button).disabled,'恢复后旧操作重新可用')
+    check(!/须由本人另行核对并确认|下一步须本人单独确认读卡|再单独确认写卡/.test($('db-issue-card-body').textContent),'恢复后仍提示继续')
+    // Reopen the same saved stay from the room board. No second check-in.
+    elem('dialog-close').click();openRoom()
+    const live=await arm()
+    ensure(发卡!==first&&op!==firstOp&&old!==live,'未更换操作')
+    await invoke('新轮已勾选')
+    await freshControl(live)
+   }else if(kind==='redraw'){
+    绘制发卡()
+    ensure(!old.isConnected&&发卡===first&&op===firstOp,'非原轮重绘')
+    if(consent&&!elem(consent).checked){elem(consent).click();await settle()}
+    const live=elem(button)
+    await invoke('重绘后')
+    await freshControl(live)
+   }else if(kind==='recover'){
+    // The fixture does not request a redraw between these observations.
+    await probe(mode);await probe('business')
+    await invoke('未重绘即恢复')
+    绘制发卡()
+    check(!$(button)||$(button).disabled,'旧勾选被恢复')
+    check(!/须由本人另行核对并确认|下一步须本人单独确认读卡|再单独确认写卡/.test($('db-issue-card-body').textContent),'旧操作仍提示继续')
+   }else if(kind==='late'){
+    // Deliberately overlap a read-only probe with the earlier pending response.
+    hold=step===0?'evidence-preview':'readiness'
+    old.click();await until(()=>!!release)
+    await probe(mode)
+    const since=events.length
+    release();await settle()
+    stale.push(...events.slice(since))
+    check(同欣入口===mode,'迟到响应改变入口')
+    check(!stale.length,'迟到响应新增 '+stale.join(','))
+    await probe('business');绘制发卡()
+    check(发卡.入口允许确认!==true,'迟到响应恢复旧预览')
+    check(!phases.slice(1).some(([id])=>$(id)&&!$(id).disabled),'旧操作可提交')
+   }else if(kind==='receipt'){
+    // A request already issued cannot be retracted. Losing permission while it
+    // is pending must prevent advancing, even if the latest probe is positive.
+    hold=target
+    old.click();await until(()=>!!release)
+    ensure(events.at(-1)===target,'请求未发出')
+    await probe(mode);await probe('business')
+    const since=events.length
+    release();await settle()
+    stale.push(...events.slice(since))
+    const panel=$('db-issue-card-body').textContent
+    check(!stale.length,'迟到回执新增 '+stale.join(','))
+    check(发卡.入口允许确认!==true&&!phases.slice(1).some(([id])=>$(id)),'回执恢复操作控件')
+    check(!/下一步须本人单独确认读卡|再单独确认写卡/.test(panel),'失效后仍提示继续')
+    if(step===3)check(发卡.同欣已提交===true&&发卡.结果.has(op)&&panel.includes('未核实')&&!$('tx-cancel'),'未保留待核结果')
+   }else{
+    elem('dialog-close').click()
+    ensure(!$('preview-dialog').open,'窗口仍打开')
+    await invoke('窗口关闭后')
+   }
+   check(events.filter(x=>x==='transition').length===(entry==='checkin'?1:0),'入住次数')
+   check(events.filter(x=>x==='rooms').length===(entry==='checkin'?2:1),'房态次数')
+   check(events.filter(x=>x==='reviews').length===(entry==='checkin'?2:1),'复核列表次数')
+   check(events.every(x=>names.includes(x)),'额外请求')
+  }catch(e){errors.push(e.message)}
+  finally{if(release)release()}
+  if(errors.length)fail.push(tag)
+  output.push((errors.length?'FAIL ':'OK ')+tag+'  '+counts(events).join('/')+'  旧动作 '+counts(stale).join('/')+
+   (fresh.length?'  新按钮 '+counts(fresh).join('/'):'')+' '+errors.join(' | '))
+ }
+ if($('preview-dialog').open)$('preview-dialog').close()
+ const summary=[]
+ for(const entry of ['checkin','room'])for(const group of ['replace','recover','late','receipt','closed','redraw']){
+  const rows=results.filter(r=>r.tag.startsWith(entry+'/'+group+'/'))
+  const total=field=>counts(rows.flatMap(r=>r[field])).join('/')
+  summary.push(entry+'/'+group+'  '+rows.length+' 组  共 '+total('events')+'  旧动作 '+total('stale')+'  新按钮 '+total('fresh'))
+ }
+ const verdict=fail.length?'未通过 '+fail.length+' / '+output.length:'全部通过 '+output.length+' 组'
+ $('report').textContent=[verdict,...summary,'',...output].join('\n')
+ window.__pageCheck={result:fail.length?'FAILED':'PASS',total:output.length,failed:fail.length,summary,output}
+})().catch(e=>{document.getElementById('report').textContent=e.message;window.__pageCheck={error:e.message}})
+</script></html>
