@@ -1,8 +1,8 @@
 {
   "scope": "Isolated public functions and rendered components with synthetic dependencies. No site, account, encoder or card.",
   "server": {
-    "version": "544671fbd503d069fd08c5baf1e232f7b426cc63",
-    "patch": "c1c654deafa6cfbcd80633e951ac9fdd6d42b50bafa8b616453198c89ccdb69f",
+    "version": "8e16956b0d68dd4e601c1610a58102aed7033656",
+    "patch": "51aff3bde6a0b311b25ed2581f4fbc43c20892293b4d1b213bd84f109aba6a0b",
     "changed": 14,
     "rollbackFiles": 30,
     "serverRows": 13,
@@ -324,9 +324,9 @@
   "sha256": {
     "old/backend.json": "7298051bb098dc2e134f0f0e5b7001d34970518c44fcb47f081198efff76051f",
     "new/backend.json": "bcc6877b72a50da27d02118f6b8ec40f31a784f9f03bd4d74c8637c6a434491f",
-    "server-report.json": "aca7ca91febc1440e9eaa4723d1a384d9f20ceedc7f8a15cdb9ef4b4917ef771",
+    "server-report.json": "c08ca0095fbe3ba7b6b861b21d85545d0763fe79d6b820476032dc967976808e",
     "simulation/result.json": "84aa9454db2f83408f3e1f44ae724ec2a02b8e1acc355b191ff102c85cd496c4",
-    "old/fixtures.json": "049a7763e61df9dd3e81b4194421e393390c09e9bdd6b477f128185ccbdabe68",
-    "same/fixtures.json": "049a7763e61df9dd3e81b4194421e393390c09e9bdd6b477f128185ccbdabe68"
+    "old/fixtures.json": "8b2e8c4799fe2199f8aaa39043ac66554fc09cb4e9569a8bbba241845f4677da",
+    "same/fixtures.json": "8b2e8c4799fe2199f8aaa39043ac66554fc09cb4e9569a8bbba241845f4677da"
   }
 }

@@ -463,7 +463,7 @@ diff --git a/frontend/src/screens/ReservationDetail.tsx b/frontend/src/screens/R
 diff --git a/kamra/api.py b/kamra/api.py
 --- a/kamra/api.py
 +++ b/kamra/api.py
-@@ -6139,6 +6139,7 @@
+@@ -6167,6 +6167,7 @@
  	booker and the actions currently available. Powers the reservation drawer."""
  	from kamra.business_date import get_business_date
  	from kamra.checkin import uses_tongxin
@@ -471,7 +471,7 @@ diff --git a/kamra/api.py b/kamra/api.py
  	from kamra.kamra.doctype.reservation.reservation import uses_member_rooms
  	res = frappe.get_doc("Reservation", reservation)
  
-@@ -6295,6 +6296,8 @@
+@@ -6323,6 +6324,8 @@
  		},
  		"checkin_backfill": _checkin_backfill(res),
  		"tongxin_pending": res.status == "Checked In" and uses_tongxin(res),
@@ -480,7 +480,7 @@ diff --git a/kamra/api.py b/kamra/api.py
  	}
  
  
-@@ -6492,8 +6495,9 @@
+@@ -6520,8 +6523,9 @@
  		soft_pending,
  		uses_tongxin,
  	)
@@ -547,7 +547,7 @@ diff --git a/kamra/rooms.py b/kamra/rooms.py
 diff --git a/kamra/scripts/eval_harness.py b/kamra/scripts/eval_harness.py
 --- a/kamra/scripts/eval_harness.py
 +++ b/kamra/scripts/eval_harness.py
-@@ -10164,7 +10164,7 @@
+@@ -10165,7 +10165,7 @@
  	request = door_lock.KeyRequest(
  		property="SYN-P", reservation="SYN-R", room="SYN-ROOM", room_number="101",
  		valid_from="2026-12-28 15:00:00", valid_to="2026-12-29 11:00:00")
@@ -556,7 +556,7 @@ diff --git a/kamra/scripts/eval_harness.py b/kamra/scripts/eval_harness.py
  	assert not adapter.health(request.property)["ok"]
  	assert not adapter.issue_key(request).ok
  	assert not adapter.supports_revoke and not adapter.revoke_keys("SYN-P", "SYN-R", "SYN-ROOM").ok
-@@ -10181,6 +10181,10 @@
+@@ -10182,6 +10182,10 @@
  	step = sop.evaluate_checkin_step({"step_key": "keys"}, {
  		"keys": keys, "records": {"keys": {"state": "done"}}})
  	assert step["state"] != "done" and not step["facts_ok"]

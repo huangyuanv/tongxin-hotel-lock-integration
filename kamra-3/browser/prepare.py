@@ -45,13 +45,15 @@ def check(root, output=None):
         except (OSError, RuntimeError):
             issues["unreadable"].append(name)
             continue
-        if len(data) != size and path.suffix not in (".woff2", ".png", ".mp3"):
+        normalize = len(data) != size and path.suffix not in (".woff2", ".png", ".mp3")
+        if normalize:
             data = data.replace(b"\r\n", b"\n")
-            normalized.append(name)
         if (len(data) != size or sha1(b"blob %d\0" % size + data).hexdigest() != git_id
                 or (name == "frontend/package-lock.json" and sha256(data).hexdigest() != LOCK)):
             issues["different"].append(name)
             continue
+        if normalize:
+            normalized.append(name)
         if output:
             dest = output / name
             guard(dest.resolve().is_relative_to(output), "Invalid build path")

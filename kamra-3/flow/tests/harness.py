@@ -1,4 +1,4 @@
-"""Execute only the added single evaluation under local mocked Bench dependencies, using original definitions."""
+"""Execute the added evaluation and its upstream registration neighbor under local mocked Bench dependencies, using original definitions."""
 import sys,ast,json
 from abc import ABC,abstractmethod
 from dataclasses import dataclass,field
@@ -11,7 +11,16 @@ class FrappeDict(dict):
     __getattr__=dict.get
 
 
-def run(source, folder):
+def registry(tree):
+    # Check that the full upstream sequence stays intact. Do not call execute().
+    execute, = [node for node in tree.body
+                if isinstance(node, ast.FunctionDef) and node.name == "execute"]
+    tests, = [node.elts for node in ast.walk(execute) if isinstance(node, (ast.List, ast.Tuple))
+              and any(getattr(e, "id", "") == "t_cloud_plan_module_lock" for e in node.elts)]
+    return [node.id for node in tests]
+
+
+def run(source, folder, original):
     runtime = Runtime(source)
     site = Site(runtime, folder, enabled=False, provision=False)
     man = runtime.changes
@@ -24,7 +33,7 @@ def run(source, folder):
     f._=lambda s:s
     f.throw=lambda msg:(_ for _ in ()).throw(RuntimeError(msg))
     modules={'kamra':ks,'frappe':f}
-    for k in ['door_lock','settings','checkin','sop','ledger']:
+    for k in ['door_lock','settings','checkin','sop','ledger','api']:
         m=ModuleType('kamra.'+k)
         modules['kamra.'+k]=m
         setattr(ks,k,m)
@@ -50,8 +59,25 @@ def run(source, folder):
         define('sop',ks.sop,{'evaluate_checkin_step'})
         h=ModuleType('kamra.scripts.eval_harness')
         h.RESULTS=[]
-        define('scripts/eval_harness',h,{'check','t_tongxin_review'})
+        # Only run version-pinned pure plan checks against a local configuration.
+        f.conf = {}
+        f.local = NS(conf=f.conf)
+        f.whitelist = lambda: lambda fn: fn
+        api = define("api", ks.api, {"_plan_module_names", "plan_modules", "plan_lock"})
+        for key in ("ALL_MODULES", "OPT_IN_MODULES", "CLOUD_ACCOUNT_URL"):
+            value, = [n.value for n in api.body if isinstance(n, ast.Assign)
+                      and getattr(n.targets[0], "id", None) == key]
+            setattr(ks.api, key, ast.literal_eval(value))
+
+        tree = define("scripts/eval_harness", h, {"check", "t_tongxin_review", "t_cloud_plan_module_lock"})
+        before = registry(ast.parse(checked(original, "kamra/scripts/eval_harness.py")))
+        after = registry(tree)
+        assert before.count("t_cloud_plan_module_lock") == 1 and "t_tongxin_review" not in before
+        assert after.count("t_tongxin_review") == 1
+        assert [k for k in after if k != "t_tongxin_review"] == before
         h.t_tongxin_review()
-        assert len(checkpoints)==1 and len(h.RESULTS)==1 and h.RESULTS[-1][1] is True
-        assert not site.audit() and not site.lab.calls
-        return {"checks":1,"mockedHost":True,"deviceRequests":0}
+        h.t_cloud_plan_module_lock()
+        assert len(checkpoints) == 2 and len(h.RESULTS) == 2 and all(r[1] is True for r in h.RESULTS)
+        assert not f.conf and not site.audit() and not site.lab.calls
+        return {"checks": 2, "mockedHost": True, "deviceRequests": 0,
+                "upstreamRegistrations": len(before), "patchedRegistrations": len(after)}

@@ -1,14 +1,14 @@
 # 同欣 101 的 Kamra 前台离线联测
 
-**可复现的范围**是从住单详情或房态办理合成入住，由员工逐步核对模拟预约、读卡、提交和读回。代码使用 Kamra 2.8.15 固定输入，所有卡务结果均来自本地替身。实体发卡和注销保持关闭。没有连接客户站点，也没有运行真实 Frappe、Payments、厂商服务或设备。现场验收仍需项目方从获准的正常前台实际写入，再读回同卡核对 101、起止和本次操作。
+**可复现的范围**是从住单详情或房态办理合成入住，由员工逐步核对模拟预约、读卡、提交和读回。代码使用 Kamra 2.8.16 固定输入，所有卡务结果均来自本地替身。实体发卡和注销保持关闭。没有连接客户站点，也没有运行真实 Frappe、Payments、厂商服务或设备。现场验收仍需项目方从获准的正常前台实际写入，再读回同卡核对 101、起止和本次操作。
 
-本目录和上级 [kamra-3](../README.md) 一起使用。保留上一版 23 个文件。第一层是 [3f708d6](https://github.com/huangyuanv/tongxin-hotel-lock-integration/tree/3f708d6c90ba706543602d53cabc962716314958/kamra-3) 的 [offline.patch](../offline.patch)，第二层是 [flow.patch](flow.patch)，依次应用。增量涉及 11 个已有文件和 3 个新增源码文件，合计相对原版改动 17 个文件。差异、输入和结果摘要见 [清单](checks/manifest.json)、[34 个输入](checks/inputs.json)、[输出哈希](checks/result.json)。上游许可见 [Apache 2.0](../KAMRA-LICENSE.txt)。
+本目录和上级 [kamra-3](../README.md) 一起使用。第一层是同包的 [offline.patch](../offline.patch)，第二层是 [flow.patch](flow.patch)，依次应用。增量涉及 11 个已有文件和 3 个新增源码文件，合计相对原版改动 17 个文件。差异、输入和结果摘要见 [清单](checks/manifest.json)、[34 个输入](checks/inputs.json)、[输出哈希](checks/result.json)。上游许可见 [Apache 2.0](../KAMRA-LICENSE.txt)。完整前台另外使用同包的[第三层](../browser/README.md)。
 
 ## 一次复跑
 
-在独立的本地测试目录，将 `kamra-3` 与 [干净的 Kamra 544671f](https://github.com/Kamra-PMS/kamra-pms/tree/544671fbd503d069fd08c5baf1e232f7b426cc63) 源码目录 `kamra-pms` 并排放置。以下命令从 `kamra-3` 执行。只用新建输出目录，保持 Python 断言开启。预检只读，不需要目标目录有 Git 元数据。用源代码副本核对，不要指向站点数据目录。
+在独立的本地测试目录，将 `kamra-3` 与 [干净的 Kamra 8e16956](https://github.com/Kamra-PMS/kamra-pms/tree/8e16956b0d68dd4e601c1610a58102aed7033656) 源码目录 `kamra-pms` 并排放置。以下命令从 `kamra-3` 执行。只用新建输出目录，保持 Python 断言开启。预检只读，不需要目标目录有 Git 元数据。用源代码副本核对，不要指向站点数据目录。
 
-**只跑服务端**需要 Python 3.12（含 sqlite3）和 Git。实测 3.12.10 与 2.55，无需 pip。
+**只跑服务端**　Python 3.12 或 3.14（含 sqlite3）和 Git。实测 Python 3.12.10、3.14.6 和 Git 2.55，无需 pip。
 
 ```sh
 python -B flow/verify.py ../kamra-pms --check-only
@@ -40,7 +40,7 @@ python -B flow/windows.py ../tx-ui ../tx-browser --sdk ../webview-sdk --modules 
 
 ## 本地结果与对照
 
-[可核对汇总](checks/expected.json)和[逐组证据](checks/observed.json)不含会话和操作号。原版指固定的公开源码，第一层指 3f708d6，联测版指两层合用。以下各项可能重用同一场景，不叠加成独立业务笔数。
+[可核对汇总](checks/expected.json)和[逐组证据](checks/observed.json)不含会话和操作号。原版指固定的公开源码，第一层指此版的 offline.patch，联测版指两层合用。以下各项可能重用同一场景，不叠加成独立业务笔数。
 
 | 检查 | 观察到的结果 |
 | --- | --- |
@@ -51,6 +51,7 @@ python -B flow/windows.py ../tx-ui ../tx-browser --sdk ../webview-sdk --modules 
 | 会话与范围 | 41 组身份及住单变化、42 组各阶段登录与绑定变化、8 组范围变化、43 组非法步骤或重投、28 组生命周期检查。无权或缺少确定证据时停止，已发生的提交仍留档。 |
 | 并发、进程退出 | 预览、预约、读卡、提交、读回各 8 个同阶段并发请求，均为 1 个通过、7 个拒绝。另有 2 个测试子进程在指定提交边界退出，见下表。 |
 | 前端与回退 | 两层合用通过 TypeScript 和 Vite 构建，仍有语言模块混合导入和大文件提示。两层反向应用后 34 个输入逐字节一致，3 个新增文件在回退副本中消失。 |
+| 新版登记冲突 | 原 394 项顺序保留，加入同欣后共 395 项。仅在隔离替身下执行云端模块和同欣两项测试，见 [harness.py](tests/harness.py)。 |
 | 实体操作 | 全部为 0。合成读回相符只显示“合成记录相符”。不生成已交卡、真实授权或已验收结论。 |
 
 | 中断时点 | 持久占用 | 模拟提交 | 重开查原号 | 结果 |

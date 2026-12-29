@@ -283,7 +283,7 @@ diff --git a/frontend/src/screens/ReservationDetail.tsx b/frontend/src/screens/R
 diff --git a/kamra/api.py b/kamra/api.py
 --- a/kamra/api.py
 +++ b/kamra/api.py
-@@ -6138,6 +6138,7 @@
+@@ -6166,6 +6166,7 @@
  	"""Everything about one booking in a single call - stay, money, guest,
  	booker and the actions currently available. Powers the reservation drawer."""
  	from kamra.business_date import get_business_date
@@ -291,7 +291,7 @@ diff --git a/kamra/api.py b/kamra/api.py
  	from kamra.kamra.doctype.reservation.reservation import uses_member_rooms
  	res = frappe.get_doc("Reservation", reservation)
  
-@@ -6293,6 +6294,7 @@
+@@ -6321,6 +6322,7 @@
  			"id_unverified": res.precheckin_status == "Submitted",
  		},
  		"checkin_backfill": _checkin_backfill(res),
@@ -299,7 +299,7 @@ diff --git a/kamra/api.py b/kamra/api.py
  	}
  
  
-@@ -6488,7 +6490,10 @@
+@@ -6516,7 +6518,10 @@
  		early_arrival_to,
  		evaluate,
  		soft_pending,
@@ -433,7 +433,7 @@ diff --git a/kamra/rooms.py b/kamra/rooms.py
 diff --git a/kamra/scripts/eval_harness.py b/kamra/scripts/eval_harness.py
 --- a/kamra/scripts/eval_harness.py
 +++ b/kamra/scripts/eval_harness.py
-@@ -10153,6 +10153,34 @@
+@@ -10154,6 +10154,34 @@
  	flow = ci.checkin_flow(res.name)
  	assert flow["guest"]["id_number"].endswith("4567") and "Z123" not in flow["guest"]["id_number"]
  	assert "guest_ids" not in {p["step"] for p in flow["pending_backfill"]}
@@ -468,19 +468,19 @@ diff --git a/kamra/scripts/eval_harness.py b/kamra/scripts/eval_harness.py
  
  
  @check("guided check-in: who assigned the room, issued keys and did each step is recorded (and a later move too)")
-@@ -15305,7 +15333,7 @@
+@@ -15326,7 +15354,7 @@
  		           t336, t_month_end_bill_terms, t_booking_links_open_the_booking, t225, t226, t227,
  		           t228, t229, t230, t340, t341, t342,
  		           t343, t344, t_checkout_three_decimals, t_levy_three_decimals, t_till_three_decimals, t_money_digits_in_messages,
--		           t350, t351, t352, t_hotel_phones, t353, t354, t355, t389, t356,
-+		           t350, t351, t_tongxin_review, t352, t_hotel_phones, t353, t354, t355, t389, t356,
+-		           t350, t351, t352, t_cloud_plan_module_lock, t_hotel_phones, t353, t354, t355, t389, t356,
++		           t350, t351, t_tongxin_review, t352, t_cloud_plan_module_lock, t_hotel_phones, t353, t354, t355, t389, t356,
  		           t360, t361, t362, t363, t364, t365,
  		           t370, t371, t372, t373, t374, t375, t376,
  		           t217, t260, t261, t262, t263, t264,
 diff --git a/kamra/settings.py b/kamra/settings.py
 --- a/kamra/settings.py
 +++ b/kamra/settings.py
-@@ -903,7 +903,7 @@
+@@ -906,7 +906,7 @@
  	"""The value of one registry setting for a property, or its default.
  	Safe to call from anywhere (scheduler, hooks) - never raises on a
  	missing property or row."""
@@ -489,7 +489,7 @@ diff --git a/kamra/settings.py b/kamra/settings.py
  	fallback = _default(property, spec) if default is None else default
  	if not property:
  		return fallback
-@@ -916,6 +916,8 @@
+@@ -919,6 +919,8 @@
  			name = _turnover_name(property)
  			val = frappe.db.get_value("Turnover Profile", name, key) if name else None
  	except Exception:
@@ -498,7 +498,7 @@ diff --git a/kamra/settings.py b/kamra/settings.py
  		return fallback
  	if val is None or val == "":
  		return fallback
-@@ -998,7 +1000,20 @@
+@@ -1001,7 +1003,20 @@
  
  # --- endpoints ---------------------------------------------------------------
  
@@ -519,7 +519,7 @@ diff --git a/kamra/settings.py b/kamra/settings.py
  	d = {"key": s.key, "label": s.label, "type": s.type, "default": _default(property, s),
  	     "hint": s.hint, "store": s.store}
  	for k in ("options", "options_source", "min", "max", "unit"):
-@@ -1061,6 +1076,8 @@
+@@ -1064,6 +1079,8 @@
  
  
  def _validate(spec: S, val):

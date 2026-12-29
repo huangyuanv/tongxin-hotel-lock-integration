@@ -132,7 +132,7 @@ def generate(source,out,modules=None,node='node',css=None):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('source',type=Path,help='fresh public v2.8.15 tree')
+    p.add_argument('source',type=Path,help='fresh public v2.8.16 tree')
     p.add_argument('output',type=Path,help='new local scratch folder')
     p.add_argument('--modules',type=Path,help='existing node_modules for the pinned frontend')
     p.add_argument('--node',default='node')

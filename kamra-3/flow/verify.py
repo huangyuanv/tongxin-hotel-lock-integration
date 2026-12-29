@@ -30,7 +30,7 @@ def paths(root):
 
 
 def check(root, target=None):
-    guard(root.is_dir(),"Specify a fresh public Kamra 2.8.15 source tree")
+    guard(root.is_dir(),"Specify a fresh public Kamra 2.8.16 source tree")
     guard(PIN["sha"] == META["source"] == review.lab.PIN["sha"],"Wrong base")
     guard(all(PIN["files"].get(k)==v for k,v in review.lab.PIN["files"].items()),"Base paths differ")
     guard(digest((BASE/"offline.patch").read_bytes()) == META["parentPatchSha256"],"First patch differs")
@@ -131,7 +131,7 @@ def execute(root, out, modules=None, node="node", css=None):
     review.generate(root,out/"first-pass")
     first,combined=build_copies(root,out)
     print("Two-stage rollback PASS. Original and first guard restored in separate checks.",flush=True)
-    case=harness.run(combined,out/"test-hook")
+    case=harness.run(combined,out/"test-hook",out/"reference")
     checks=service.run(combined,out/"service")
     write(out/"service.json",checks)
     print("Service checks PASS.", {k:len(v) for k,v in checks.items()},flush=True)

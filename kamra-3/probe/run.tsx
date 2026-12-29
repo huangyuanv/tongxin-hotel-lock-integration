@@ -299,7 +299,7 @@ async function main(){
   const version=patched?(fixture.aligned||fixture.board||fixture.settings?'配套保护':'新前端回放原响应'):'原版行为对照'
   ok(!window.__unexpected.length,'unexpected service request')
   if(window.__pageCheck?.result==='FAIL') return
-  table('p','KAMRA  v2.8.15     /     合成数据     /     '+version,'color:#526c80;letter-spacing:.06em;font-weight:600')
+  table('p','KAMRA  v2.8.16     /     合成数据     /     '+version,'color:#526c80;letter-spacing:.06em;font-weight:600')
   table('h1',label,'font-size:28px;font-weight:650;margin:7px 0')
   table('p','PASS  ·  '+results.length+' 组符合本页预期','color:#08794c;font-size:18px;font-weight:650')
   table('p','仅核对合成场景。原版会复现已知问题，测试通过不代表实体发卡成功。','margin:3px 0 20px;color:#475d6c')

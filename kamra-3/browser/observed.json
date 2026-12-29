@@ -1,6 +1,6 @@
 {
   "scope": "Windows x64, local Chromium browsers, intercepted requests, synthetic PMS, local SQLite. No live Frappe site or hardware.",
-  "upstream": "544671fbd503d069fd08c5baf1e232f7b426cc63",
+  "upstream": "8e16956b0d68dd4e601c1610a58102aed7033656",
   "inputs": 374,
   "patchedPaths": 377,
   "twoBuildsEqual": true,
@@ -27,21 +27,21 @@
     "builds": {
       "prior": {
         "files": 236,
-        "digest": "c00e460d14653894ce616d5915a26182c7a8e80f218c8c0ede14c999063c8c67"
+        "digest": "29df0610f602cd1a821e8115e67b0933f5ad5e8337da24006e86eb894bc967dc"
       },
       "flow": {
         "files": 236,
-        "digest": "e428fb8691d6ffacf471dca4e0d6cb25e721b94307640cd3ae37d5d0191ce7f4"
+        "digest": "f778bea1f8308de6e7158f7fdf8c0876cd4cb0c45483053c188bc72d5365803c"
       },
       "nested": {
         "files": 236,
-        "digest": "5b5f5e6879ae1a8016301b8aede584d07db9b42bd8345f67d57cce0dc79d8277"
+        "digest": "99f1f8e749da50cc0f298ab263f1a72175f80b27142a622e528af21910971003"
       }
     }
   },
   "runs": [
     {
-      "python": "3.12.10",
+      "python": "3.14.6",
       "browser": "Chrome",
       "status": "PASS",
       "engine": "159.0.8154.113",
@@ -56,15 +56,15 @@
       "physical": 0
     },
     {
-      "python": "3.14.6",
+      "python": "3.12.10",
       "browser": "Edge",
       "status": "PASS",
       "engine": "159.0.4402.78",
       "language": "en",
-      "quick": true,
+      "quick": false,
       "counts": {
         "prior": 6,
-        "flow": 18,
+        "flow": 110,
         "baseline": 18,
         "restart": 20
       },
@@ -98,10 +98,10 @@
     "unreadable"
   ],
   "groupMeaning": {
-    "prior": "3f708d6",
-    "baseline": "780786d",
-    "flow": "780786d + nested.patch",
-    "restart": "780786d + nested.patch, new synthetic process, same SQLite"
+    "prior": "offline.patch",
+    "baseline": "offline.patch + flow.patch",
+    "flow": "all three patches",
+    "restart": "all three patches, new synthetic process, same SQLite"
   },
   "flowTotals": {
     "arrivalPosts": 110,
@@ -114,28 +114,8 @@
     "matched": 36,
     "physical": 0
   },
-  "matchingEnglishRows": 62,
-  "englishFlowSubset": [
-    "detail-match",
-    "room-match",
-    "detail-no_scope",
-    "room-no_scope",
-    "detail-accepted",
-    "room-accepted",
-    "detail-timeout_then_written",
-    "room-timeout_then_written",
-    "detail-wrong_end",
-    "room-wrong_end",
-    "detail-save_lost",
-    "room-save_lost",
-    "detail-save_no_reply",
-    "room-save_no_reply",
-    "detail-submit_lost",
-    "room-submit_lost",
-    "detail-no_ack_reopen",
-    "room-no_ack_reopen"
-  ],
-  "otherEnglishGroups": "All rows matched the full run, including the expected earlier-version failures.",
+  "matchingEnglishRows": 154,
+  "otherEnglishGroups": "Every full-run row matched in both languages, including earlier-layer controls.",
   "columns": [
     "label",
     "arrivalPosts",

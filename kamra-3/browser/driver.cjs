@@ -33,7 +33,7 @@ const common = {
   'kamra.api.whoami': {user:'SYN-DESK',full_name:'Desk',roles:['Front Desk'],can:{
     Reservation:['read','check_in_out','guided_check_in','handle_stays'],Room:['read'],Property:['read']}},
   'kamra.api.my_properties': [{name:'SYN-P',property_name:'Sample'}],
-  'kamra.public_api.site_info': {demo_mode:false,version:'2.8.15',languages:['en','zh-CN']},
+  'kamra.public_api.site_info': {demo_mode:false,version:'2.8.16',languages:['en','zh-CN']},
   'kamra.api.property_locale': {currency:'CNY',currency_symbol:'¥',locale:'zh-CN',tax_label:'Tax'},
   'kamra.api.enabled_modules': [],
   'kamra.api.cashier_pin_status': {required:false,unlocked:false,has_pin:false},

@@ -1,13 +1,15 @@
 {
-  "version": "544671fbd503d069fd08c5baf1e232f7b426cc63",
+  "version": "8e16956b0d68dd4e601c1610a58102aed7033656",
   "inputs": 34,
   "incremental": 14,
   "combined": 17,
   "rollback": 34,
   "mockedHarness": {
-    "checks": 1,
+    "checks": 2,
     "mockedHost": true,
-    "deviceRequests": 0
+    "deviceRequests": 0,
+    "upstreamRegistrations": 394,
+    "patchedRegistrations": 395
   },
   "checks": {
     "contexts": 41,

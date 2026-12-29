@@ -1,5 +1,5 @@
 {
-  "sha": "544671fbd503d069fd08c5baf1e232f7b426cc63",
+  "sha": "8e16956b0d68dd4e601c1610a58102aed7033656",
   "files": {
     "frontend/package-lock.json": [
       "b40a799d61d62d7842934b5a6e3a9a20fa6457f4",
@@ -26,8 +26,8 @@
       41415
     ],
     "kamra/api.py": [
-      "0fa180d7cab79a87aa4fe5a0a08ae9c438672c08",
-      537815
+      "de3a466ca5e7fab0e484724764362c4bd2a84b7b",
+      539113
     ],
     "kamra/checkin.py": [
       "2a029fc1e45f695fe8bf094da8cb83c7b16e6d13",
@@ -46,8 +46,8 @@
       25983
     ],
     "kamra/settings.py": [
-      "f05732828b7ea486ea12ee330a13ff50c93cabd5",
-      73076
+      "8c9b6a52500dd153a2999e2fa7d5443e763676a3",
+      73332
     ],
     "frontend/src/screens/Rooms.tsx": [
       "18de4d4774a1091d0f82336ca519c4aa275e54e1",
@@ -106,16 +106,16 @@
       1137
     ],
     "kamra/__init__.py": [
-      "fe3ab9789b1622da5cfa53e8fd185897cbc23452",
+      "8eaac0ab0ebab5b988e14a7b3ad422b7a1eb51b6",
       79
     ],
     "kamra/channel_manager.py": [
-      "40fb2e0d7821c371ac0e84b5cc593f57d1dd4f8a",
-      56637
+      "0c5d3dbb2fc6543520b1896efae4d4168c462db2",
+      56787
     ],
     "kamra/scripts/eval_harness.py": [
-      "58a467e917b5a60d8540a529697480c2f1cc9292",
-      720405
+      "b9a37e1e0f8d54e817bf70f7e1b09a6dd614bd74",
+      721365
     ],
     "kamra/hooks.py": [
       "d25a000b3f757f9497746c7c6adb2cd35dde40d4",

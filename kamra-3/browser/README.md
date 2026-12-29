@@ -2,11 +2,11 @@
 
 从**住单列表**或**房态看板**点击入住，分别数浏览器请求、合成住单保存、首发占用、模拟提交、查原号和读回。浏览器加载完整构建，PMS 和读写请求仅进入隔离替身。项目方可以先在新目录核对，**不需要站点账号、bench、数据库服务、发卡器或浏览器调试端口**。
 
-本提交保留 [780786d](https://github.com/huangyuanv/tongxin-hotel-lock-integration/tree/780786d383366f1ab0a1eef948f28fcd2d4887b2/kamra-3/flow) 的全部文件，另给出 [一个共享弹窗文件的补丁](nested.patch)。第三层不改发卡判据、服务端、权限或数据库结构。正式写卡与注销仍关闭，主动增卡不在本次首发内。**BC 新站的确认步骤、回退和厂商问题见 [STATION.md](STATION.md)**。
+仅适用于 [2.8.16 的完整三层包](../PORT-216.md)。第三层是[共享弹窗补丁](nested.patch)。第三层不改发卡判据、服务端、权限或数据库结构。正式写卡与注销仍关闭，主动增卡不在本次首发内。**BC 新站的确认步骤、回退和厂商问题见 [STATION.md](STATION.md)**。
 
 ## 复跑入口
 
-将本次提交里的**整个** `kamra-3` 与干净的 [Kamra 544671f](https://github.com/Kamra-PMS/kamra-pms/tree/544671fbd503d069fd08c5baf1e232f7b426cc63) 源码 `kamra-pms` 并排放置。不能只下载 browser 子目录。以下均从 `kamra-3` 执行。每一条命令确认成功再继续。所有输出都选未使用的新目录，路径尽量短。无需修改源码、系统设置或 npm 配置。
+将本次提交里的**整个** `kamra-3` 与干净的 [Kamra 8e16956](https://github.com/Kamra-PMS/kamra-pms/tree/8e16956b0d68dd4e601c1610a58102aed7033656) 源码 `kamra-pms` 并排放置。不能只下载 browser 子目录。以下均从 `kamra-3` 执行。每一条命令确认成功再继续。所有输出都选未使用的新目录，路径尽量短。无需修改源码、系统设置或 npm 配置。
 
 ```sh
 python -B browser/prepare.py ../kamra-pms --check-only
@@ -24,7 +24,7 @@ python -B browser/test_station.py ../bc-build ../bc-snapshot-tests
 ### 固定输入和版本
 
 - 本地离线 Python 3.12.10 或 3.14.6，启用断言、含 sqlite3。Git 2.55。Python 组件只用标准库。真实 Frappe 16.66.0 按其 [版本要求](https://github.com/frappe/frappe/blob/v16.66.0/pyproject.toml#L7) 使用 3.14 系列。
-- Node 24.24.0，npm 11.20.0。上游 [frontend/package-lock.json](https://github.com/Kamra-PMS/kamra-pms/blob/544671fbd503d069fd08c5baf1e232f7b426cc63/frontend/package-lock.json) 的 LF 字节 SHA-256 为 `d5e1b465259455b356215d740231286477f394f3c365d53481b7286a739f74a9`。使用同一份 [package.json](https://github.com/Kamra-PMS/kamra-pms/blob/544671fbd503d069fd08c5baf1e232f7b426cc63/frontend/package.json)，不另装 Playwright 或更换原有 overrides。
+- Node 24.24.0，npm 11.20.0。上游 [frontend/package-lock.json](https://github.com/Kamra-PMS/kamra-pms/blob/8e16956b0d68dd4e601c1610a58102aed7033656/frontend/package-lock.json) 的 LF 字节 SHA-256 为 `d5e1b465259455b356215d740231286477f394f3c365d53481b7286a739f74a9`。使用同一份 [package.json](https://github.com/Kamra-PMS/kamra-pms/blob/8e16956b0d68dd4e601c1610a58102aed7033656/frontend/package.json)，不另装 Playwright 或更换原有 overrides。
 - React 与 React DOM 19.2.7，scheduler 0.27.0，lucide-react 0.525.0，TypeScript 5.9.3，Vite 6.4.6，esbuild 0.25.12，Playwright 与 Playwright Core 1.61.1。**Playwright 包版本不固定系统浏览器版本**，报告单独记录浏览器引擎。Windows x64 本次装入 101 个依赖，其他平台的可选原生包数量可以不同。
 - [361 个前端输入](frontend.json) 和 [原 34 个输入](../flow/checks/inputs.json) 去重共 374 个。源码预检按 Git blob 和字节数核对，文本 CRLF 单列后在副本内规范为 LF。检查 `frontend/src` 和 `frontend/public` 多余路径。只复制列出的文件，不带入站点数据、已有构建、node_modules 或 .env。不能外推为整个镜像同版。
 - 准备脚本在输出根目录安装一份公共依赖，分别对第一层、两层、三层源码执行 `tsc -b` 和 `vite build`。新建独立回退副本逐层反向应用，验证每层文件集合与字节。产物里每版实测 236 个入口 HTML、JS 和 CSS。原有语言包混合导入及大块提示仍在。源码若已经应用三层，用 `python -B browser/applied.py ../kamra-pms` 核 377 个路径。具体流程见[应用与回退](STATION.md#2-应用回退与版本校验)。
@@ -37,9 +37,9 @@ python -B browser/test_station.py ../bc-build ../bc-snapshot-tests
 
 | 对照 | 住单详情 | 房态看板 |
 | --- | --- | --- |
-| 780786d，保存完成但尚未收到响应时按 Esc | 两个弹窗都消失 | 保留入住层 |
+| 前两层，保存完成但尚未收到响应时按 Esc | 两个弹窗都消失 | 保留入住层 |
 | 三层合用，同一时点 | 保留两层，等待返回 | 保留入住层 |
-| 780786d，在回执丢失、提交待核、已核对三个状态按 Esc | 3 组都丢失原详情 | 3 组都回到房间详情 |
+| 前两层，在回执丢失、提交待核、已核对三个状态按 Esc | 3 组都丢失原详情 | 3 组都回到房间详情 |
 | 三层合用，同一动作 | 3 组都回到原住单 | 3 组都回到房间详情 |
 
 旧版退出弹窗不证明业务被取消。应核对原状态，避免再点一次入住。
@@ -50,17 +50,17 @@ python -B browser/test_station.py ../bc-build ../bc-snapshot-tests
 
 | 本地 Windows x64 | 语言与命令选项 | 结果 |
 | --- | --- | --- |
-| Python 3.12.10、Chrome 159.0.8154.113 | 中文 `--jobs 2` | 154 组符合预期，含旧版故障对照 |
-| Python 3.14.6、Edge 159.0.4402.78 | 英文 `--jobs 2 --lang en --quick` | 62 组与上述同名同版本记录逐项一致 |
+| Python 3.14.6、Chrome 159.0.8154.113 | 中文 `--jobs 2` | 154 组符合预期，含前两层故障对照 |
+| Python 3.12.10、Edge 159.0.4402.78 | 英文 `--jobs 2 --lang en` | 154 组与中文同名记录逐项一致 |
 
 两份独立构建逐版核对 HTML、JS、CSS 的文件名和摘要，相同版本均一致。`test_station.py` 在两个 Python 版本各通过 24 项只读检查，覆盖缺少提交后事件、原状态变化、权限不足和账本不可读。
 
 | 场景 | 每入口一次确认后的浏览器入住请求 / 合成保存 |
 | --- | --- |
-| 第一层 3f708d6，先保存再丢响应 | 2 / 1 |
-| 780786d、三层合用，先保存再丢响应 | 均为 1 / 1 |
+| 第一层，先保存再丢响应 | 2 / 1 |
+| 第二层和第三层各自测试，先保存再丢响应 | 均为 1 / 1 |
 | 第一层，请求均未进入入住处理 | 2 / 0 |
-| 780786d、三层合用，请求未进入入住处理 | 均为 1 / 0 |
+| 第二层和第三层各自测试，请求未进入入住处理 | 均为 1 / 0 |
 
 **如何读计数** 浏览器的 request 事件与拦截器收到的动作顺序分别计数，入住请求看 `arrivalPosts`，前台模拟提交请求看 `browserSubmit`。合成 Reservation 的保存次数是 `documentSaves`。特例 `same_name_reentry` 含测试端另做的撤销和重住，共 3 次保存。单次占用、替身调用和读回另看 `claim`、`simulatedSubmit`、`readback`、`matched`。同一浏览器提交尝试可以在进入服务前中断，或在写前被拒。只读的刷新请求与提交分开。三层 110 组里有 86 次浏览器提交请求，其中 66 次到达替身，单组最多 1 次。52 次模拟读回中 36 次相符。其余包含正常拒绝、待核及手工模式对照。实体调用均为 0。
 
