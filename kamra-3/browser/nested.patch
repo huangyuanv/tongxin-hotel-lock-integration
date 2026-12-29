@@ -1,0 +1,52 @@
+diff --git a/frontend/src/components/ui/sheet.tsx b/frontend/src/components/ui/sheet.tsx
+--- a/frontend/src/components/ui/sheet.tsx
++++ b/frontend/src/components/ui/sheet.tsx
+@@ -1,7 +1,12 @@
+-import { useEffect } from "react"
++import { useEffect, useRef } from "react"
+ import { X } from "lucide-react"
+ import { Button } from "./button"
+ import { t as translate, useUILanguage } from "../../lib/i18n"
++
++// Sheets can be nested (reservation details -> check-in). Keep the body locked
++// until the last sheet closes, even when an inner sheet remounts on completion.
++let openSheets = 0
++let previousOverflow = ""
+ 
+ /**
+  * Right-side drawer for create/edit forms - Kamra's standard form surface.
+@@ -17,21 +22,30 @@
+   wide?: boolean
+ }) {
+   useUILanguage()
++  const sheet = useRef<HTMLDivElement>(null)
+   useEffect(() => {
++    const element = sheet.current
+     const onKey = (e: KeyboardEvent) => {
+-      if (e.key === "Escape") props.onClose()
++      // A busy child may veto Escape. Do not let the same key dismiss its parent.
++      if (e.key !== "Escape" || e.repeat || e.defaultPrevented ||
++          !element?.isConnected || element.querySelector("[data-kamra-sheet]")) return
++      e.preventDefault()
++      props.onClose()
+     }
+     document.addEventListener("keydown", onKey)
+-    document.body.style.overflow = "hidden"
++    if (openSheets++ === 0) {
++      previousOverflow = document.body.style.overflow
++      document.body.style.overflow = "hidden"
++    }
+     return () => {
+       document.removeEventListener("keydown", onKey)
+-      document.body.style.overflow = ""
++      if (--openSheets === 0) document.body.style.overflow = previousOverflow
+     }
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [])
+ 
+   return (
+-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true">
++    <div ref={sheet} data-kamra-sheet="" className="fixed inset-0 z-50" role="dialog" aria-modal="true">
+       <div
+         className="absolute inset-0 bg-black/40 animate-fade-in"
+         onClick={props.onClose}
